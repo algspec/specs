@@ -1,0 +1,311 @@
+[spec]
+format = "1.1"
+format_url = "https://algspec.org/formats/1.1/"
+id = "bloom-filter"
+version = "1.0.0"
+canonical_url = "https://algspec.org/specs/bloom-filter-1.0.0.toml"
+title = "Bloom filter"
+summary = "Rule out absent keys using a fixed-size bit array. Insertions only set bits. A single clear probe proves absence, while a positive result may need an exact lookup."
+status = "draft"
+language = "en"
+updated = "2026-12-29"
+authors = ["AlgSpec contributors"]
+license = "CC0-1.0"
+origin = "Original specification of Burton H. Bloom’s classic filter. The probability model follows the occupancy analysis discussed by Bose et al. The examples and test profiles are specific to this entry."
+
+[classification]
+kind = "data-structure"
+domains = ["databases", "information-retrieval", "networking"]
+tasks = ["membership", "negative-lookup-filtering"]
+techniques = ["hashing", "bit-packing"]
+inputs = ["byte-string", "stream"]
+access = ["random-access", "in-memory", "streaming"]
+execution = ["serial"]
+properties = ["randomized", "approximate", "online", "mutable", "incremental"]
+aliases = ["Standard Bloom filter", "Classic Bloom filter"]
+tags = ["probabilistic-data-structure", "approximate-membership", "one-sided-error"]
+resources = ["memory", "latency", "storage"]
+maturity = "established"
+
+[assessment]
+applications = [
+  "Skip a sorted file or remote index when many requested keys are absent and each exact lookup is expensive.",
+  "Screen incoming records against a large append-only collection. Verify possible duplicates before discarding records."
+]
+avoid = [
+  "Use an exact set if a false match could silently discard data and no verification step exists.",
+  "Use a deletion-capable structure when individual removals must take effect immediately.",
+  "For unpredictable growth without access to the original keys, consider a scalable filter."
+]
+strengths = ["Storage is fixed at construction and independent of key length.", "A negative lookup can stop at the first clear bit.", "Duplicate insertions leave the bit pattern unchanged."]
+drawbacks = ["Cannot enumerate or recover keys.", "Additional distinct keys erode selectivity.", "Scattered probes can cost more than an exact lookup in a small resident hash table."]
+implementation = "easy"
+difficulty_reason = "The loops are short. Correctness depends on stable key encoding, consistent probe generation and safe bit indexing."
+failure_modes = ["A stale filter can hide newly committed records.", "A changed seed or lost bit can produce false negatives.", "A saturated filter sends every query to the exact store."]
+supersession = "unknown"
+selection_advice = "Let a be the absent fraction, p the false-positive probability on absent keys, and C the average avoided miss cost. Use the filter when its average query cost plus amortized build and update cost is below a(1-p)C. Measure on the intended workload."
+
+[contract]
+inputs = "Create with positive integers m (logical bits) and k (probes per key). Add and query each take a live filter and one finite byte string. Equality is byte-for-byte. Operations execute in order."
+outputs = "Create returns a fresh filter. Add acknowledges completion without reporting prior membership. Query returns false for definitely absent and true for possibly present."
+preconditions = ["Use the same byte encoding for equal application keys throughout the filter lifetime.", "Serialize operations and keep the filter state intact. Probe evaluation must be total, stable and allocation-free after successful setup."]
+postconditions = ["Creation leaves every logical bit clear.", "Add sets exactly the addressed bits and preserves all other bits. Every successfully added key subsequently queries true.", "Query leaves the filter unchanged. Neither operation retains or mutates the caller’s key."]
+errors = ["Reject m < 1 or k < 1 with invalid-parameter before allocation.", "Reject unrepresentable dimensions or storage sizes with size-overflow. Report resource-unavailable if allocation or hash setup fails. Release partial state and return no filter."]
+edge_cases = ["The empty byte string is a valid key. A fresh filter rejects every key.", "Repeated probes, k > m and duplicate keys are legal. With m = 1 the first insertion makes every query positive.", "Exceeding the design population never rejects an insertion. A full array always returns true."]
+freedom = ["Choose packing, hash family, seed representation and error transport. Preserve the selected mapping for the filter lifetime. The test profiles specify their own mappings."]
+randomness = "Select the hash mapping once at creation. Model H(i,x) for distinct pairs of probe index i and byte string x as independent uniform draws from 0 through m-1 with replacement. Reuse the same draw on every repeat. Practical seeded families approximate this model. Evaluate deviations on representative keys."
+accuracy = """
+False negatives are impossible under the contract. For an independent unseen key
+and X set bits, the ideal conditional false-positive probability is (X/m)^k.
+Over random builds with n distinct keys it is E[(X/m)^k]. The expected fill
+fraction is 1-(1-1/m)^(kn). Raising that mean to k is generally an underestimate.
+For large arrays, p ≈ (1-exp(-kn/m))^k is useful for planning. Neither estimate
+bounds an individual build. Repeating a false positive repeats the same answer.
+Adaptive queries and correlated probes can invalidate the model.
+"""
+
+[[parameters]]
+id = "m"
+type = "integer"
+min = 1
+meaning = "Logical bit count, excluding physical padding."
+guidance = "For n > 0 planned distinct keys and target 0 < p < 1, start with ceil(-n ln(p)/(ln 2)^2). Round upward for alignment if desired. Recheck the estimate after choosing integer k and increase m if necessary."
+
+[[parameters]]
+id = "k"
+type = "integer"
+min = 1
+meaning = "Number of probe positions evaluated per insertion and at most per query."
+guidance = "Compare the positive integers bracketing (m/n) ln 2, clamping both to at least one. Choose the lower estimated error or trade some accuracy for fewer probes. At ten bits per distinct key, seven probes give about 0.82% false positives."
+
+[method]
+state = "Immutable m, k and probe mapping H plus a mutable packed array B of m logical bits. The reference layout numbers bits from the least significant bit of byte zero. No key list or population counter is needed."
+steps = """
+create(m,k)
+    validate dimensions and checked storage size
+    allocate floor(m/8) + indicator(m mod 8 != 0) zero bytes
+    initialize H once for this filter
+    return (m,k,H,B)
+
+add(F,x)
+    for i from 0 through k-1
+        j = H(i,x)
+        b = floor(j/8)
+        B[b] = B[b] OR (1 << (j mod 8))
+    return success
+
+query(F,x)
+    for i from 0 through k-1
+        j = H(i,x)
+        if (B[floor(j/8)] AND (1 << (j mod 8))) == 0
+            return false
+    return true
+
+All fields in add and query belong to F. H returns a logical position.
+One implementation uses k independently seeded byte-string hashes with
+range reduction. For a uniform w-bit word u and m <= 2^w, using u mod m
+introduces bias unless m divides 2^w. For exact uniform reduction, consume
+successive deterministic pseudorandom words for this pair until u is below
+floor(2^w/m)*m, then return u mod m. Compute the threshold in wider arithmetic.
+"""
+correctness = """
+Initially the set of one bits is empty. Each OR takes its union with one
+probe position, so induction gives precisely the union of all inserted
+probe sets. A clear bit excludes every key that requires it. Conversely,
+different keys can supply all the bits for an unseen key. The loops perform
+at most k calls to a total H. Optional rejection sampling terminates almost
+surely under independent uniform words and has no finite retry bound.
+"""
+pitfalls = ["Never clear a key’s bits to delete it. Other keys may share them.", "Changing m changes the probe mapping. Rebuild from source keys to resize.", "Exclude padding from range reduction and occupancy counts.", "Publish an updated filter before relying on it to exclude newly visible keys."]
+optimizations = ["Generate probes lazily so a negative can avoid later hash work.", "For hit-heavy batches, compare a branchless all-probes loop with early exit. The extra reads may outweigh reduced branching.", "A shared hash stream can reduce repeated key scans. Check probe correlations before relying on the ideal error estimate."]
+implementation_notes = ["For persisted arrays, record the encoding, hash algorithm and version, seeds, dimensions and bit order. Reject incompatible state.", "Use unsigned masks. Compute byte counts by quotient and remainder to avoid overflow in m+7."]
+example = "With m=8 and k=2, A probes [0,3] and B probes [3,6]. Adding A then B yields bytes 0x09 then 0x49. Unseen C probes [0,6] and passes using one bit from each insertion. D probes [3,7] and fails at bit 7."
+
+[[invariants]]
+id = "coverage"
+statement = "The set of logical one bits equals the union of all probe positions of successfully inserted keys."
+when = "After creation and every completed operation."
+
+[[invariants]]
+id = "mapping"
+statement = "For each key and index the position is stable and belongs to [0,m)."
+when = "Throughout the lifetime of a successfully created filter."
+
+[[operations]]
+id = "create"
+behavior = "Validate dimensions and initialize an empty filter with a fixed mapping."
+invariants = ["coverage", "mapping"]
+
+[[operations]]
+id = "add"
+behavior = "Set all k probes, including any repeats. An insertion never clears a bit."
+invariants = ["coverage", "mapping"]
+
+[[operations]]
+id = "query"
+behavior = "Return true exactly when all k probes are set."
+invariants = ["coverage", "mapping"]
+
+[complexity]
+symbols = ["m = logical bits", "k = probes per key", "L = key length in bytes", "q = current fraction of logical bits set"]
+model = "Packed bytes with constant-time indexing. Baseline uses k fixed-size seeds, one linear key scan and bounded range reduction per probe. Assume constant work per seed and exclude allocator delays. Unbounded rejection sampling changes worst-case probe time to unbounded."
+space = "ceil(m/8) payload bytes plus O(k) seed words and O(1) working words, excluding caller-owned keys."
+reason = "Creation clears each byte and initializes each seed. Add visits k positions. Query visits position i (zero-based) only if all i prior probes pass."
+
+[[costs]]
+operation = "create"
+worst = "Θ(ceil(m/8) + k)"
+typical = "Eager initialization writes the whole array once. Lazy zero pages defer some cost until first touch."
+
+[[costs]]
+operation = "add"
+worst = "Θ(k(L+1))"
+typical = "All k probes execute even for duplicates. A stream with one key scan and constant work per generated position can reduce this to Θ(L+k)."
+
+[[costs]]
+operation = "query"
+worst = "Θ(k(L+1))"
+best = "Θ(L+1)"
+typical = "Members require k probes. For an independent absent key the expected probe count is 1+q+...+q^(k-1), equal to (1-q^k)/(1-q) for q < 1 and k at saturation."
+
+[[performance]]
+id = "allocate"
+operation = "create"
+basis = "analytical"
+workload = "Create one empty filter for one million distinct keys with m=10000000 and k=7."
+environment = "One CPU thread, eager zeroing of contiguous memory with eight-bit bytes."
+expectation = "A sequential clear touches 1.25 MB of payload before insertion."
+bottlenecks = ["Page allocation and first-touch bandwidth."]
+sensitivity = "Doubling the planned population at fixed bits per key doubles the clear volume."
+comparison = "A byte per logical flag would require 10 MB under the same dimensions."
+evidence = "10000000/8 = 1250000 bytes."
+limitations = "Excludes seeds, allocator overhead and alignment. No timing measurement."
+
+[[performance]]
+id = "build"
+operation = "add"
+basis = "analytical"
+workload = "Insert 100 million distinct 16-byte keys in random order, m=1000000000, k=7."
+environment = "Single CPU thread, 32 MiB last-level cache, 64-byte cache lines, independent hashes and a packed RAM array."
+expectation = "The 125 MB array exceeds cache capacity. Expect scattered writes with little reuse within one key."
+bottlenecks = ["Cache-line ownership traffic and dirty evictions.", "Seven separate key hashes."]
+sensitivity = "A smaller filter that fits in cache reduces memory traffic. Repeated hot keys concentrate writes."
+comparison = "At the same m, k=4 saves 300 million probe updates but raises modeled error from about 0.82% to 1.18%."
+evidence = "100 million times seven gives 700 million logical updates across 1953125 aligned lines. Substitute k=7 and k=4 in (1-exp(-k/10))^k."
+limitations = "Logical updates do not count physical cache misses. Hardware and batching determine elapsed time."
+
+[[performance]]
+id = "miss-heavy"
+operation = "query"
+basis = "analytical"
+workload = "One million queries, 90% distinct absent keys and 10% members, after one million distinct insertions at m=10000000 and k=7."
+environment = "One CPU thread, warm cache-resident array, lazy independent probes, one exact storage lookup per positive."
+expectation = "About 2.00 probes per absent key and 2.50 per query overall. About 107400 exact lookups remain."
+bottlenecks = ["Hash work and unpredictable early exits.", "Storage latency on positives."]
+sensitivity = "Doubling the distinct population at unchanged dimensions raises estimated error to about 13.8%. Members always pay for seven probes and verification."
+comparison = "Direct verification performs one million exact lookups. The filter avoids about 89% of them under this mix."
+evidence = "q ≈ 1-exp(-0.7) ≈ 0.5034. Then q^7 ≈ 0.00819, mean absent probes ≈ (1-q^7)/(1-q), and expected verifications ≈ 100000+900000q^7."
+limitations = "Large-array estimate for independent probes. No latency or speedup claim. Repeated hot misses can have very different results."
+
+[[observations]]
+scenario = "allocate"
+metric = "memory"
+unit = "bytes"
+statistic = "capacity"
+value = 1250000
+scope = "Packed bit payload only."
+
+[[observations]]
+scenario = "miss-heavy"
+metric = "error-rate"
+unit = "fraction"
+statistic = "mean"
+value = 0.00819
+scope = "Estimated fraction of absent queries that require verification at the design population."
+
+[[checks]]
+id = "fixtures"
+operations = ["create", "add", "query"]
+kind = "example"
+cases = ["zero-bits", "zero-probes", "collision", "boundary", "saturation"]
+procedure = "Create with m,k. For valid traces inject the positions listed in probes by key. Run ops in order. Record each query boolean in answers and the final packed bytes as lowercase hex in address order with zero padding. The empty key denotes zero bytes."
+acceptance = "Match each error category or the entire expected object."
+
+[[checks]]
+id = "union-oracle"
+operations = ["create", "add", "query"]
+kind = "differential"
+procedure = "For m=1 through 5 and k=2, assign one distinct key to each ordered pair of positions. For every insertion sequence of length 0 through 3 over these keys, start fresh. After each prefix including the empty one, collect the inserted positions in an exact set and query every key."
+acceptance = "Each query equals the conjunction of both set-membership tests. Each inserted key passes. Logical bits match the set before and after the query sweep."
+invariants = ["coverage", "mapping"]
+
+[[checks]]
+id = "occupancy"
+operations = ["create", "add", "query"]
+kind = "statistical"
+seed = 42
+procedure = """
+Use m=1048576, k=7. For key number t concatenate the seed and t as two
+unsigned 64-bit little-endian integers. Take the first 28 bytes of SHAKE128
+on this message and decode seven consecutive little-endian uint32 words.
+Use each word's low 20 bits as one position. This is a reproducible test
+mapping only. Add t=0 through 99999, measure q by counting set bits,
+recheck every inserted key, then count positives F for t=100000 through
+299999. Set p=q^7 and N=200000.
+"""
+acceptance = "All members pass, 0.48 < q < 0.50 and abs(F-Np) <= 6 sqrt(Np(1-p)) + 1. This screens for gross errors under the independent-probe model. Test the deployed hash family separately."
+
+[[cases]]
+id = "zero-bits"
+operation = "create"
+input = '{"m":0,"k":1}'
+error = "invalid-parameter"
+
+[[cases]]
+id = "zero-probes"
+operation = "create"
+input = '{"m":8,"k":0}'
+error = "invalid-parameter"
+
+[[cases]]
+id = "collision"
+operation = "query"
+input = '{"m":8,"k":2,"probes":{"A":[0,3],"B":[3,6],"C":[0,6],"D":[3,7]},"ops":[["query","A"],["add","A"],["query","C"],["add","B"],["query","A"],["query","B"],["query","C"],["query","D"]]}'
+expected = '{"answers":[false,false,true,true,true,false],"hex":"49"}'
+note = "C becomes a false positive only after B supplies bit 6."
+
+[[cases]]
+id = "boundary"
+operation = "add"
+input = '{"m":9,"k":3,"probes":{"":[7,8,8]},"ops":[["add",""],["add",""],["query",""]]}'
+expected = '{"answers":[true],"hex":"8001"}'
+
+[[cases]]
+id = "saturation"
+operation = "query"
+input = '{"m":1,"k":2,"probes":{"A":[0,0],"B":[0,0]},"ops":[["query","B"],["add","A"],["query","B"]]}'
+expected = '{"answers":[false,true],"hex":"01"}'
+
+[[sources]]
+id = "bloom"
+kind = "paper"
+title = "Space/time trade-offs in hash coding with allowable errors"
+authors = ["Burton H. Bloom"]
+year = 1970
+locator = "https://doi.org/10.1145/362686.362692"
+note = "Original membership filtering method."
+
+[[sources]]
+id = "bose"
+kind = "paper"
+title = "On the false-positive rate of Bloom filters"
+year = 2008
+locator = "https://doi.org/10.1016/j.ipl.2008.05.018"
+note = "Bose et al. explain why the usual mean-fill calculation is not exact."
+
+[[sources]]
+id = "overview"
+kind = "article"
+title = "Bloom filter"
+locator = "https://en.wikipedia.org/wiki/Bloom_filter"
+note = "Overview of the classic structure, sizing and related variants."
