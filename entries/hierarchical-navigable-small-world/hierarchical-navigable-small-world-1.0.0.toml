@@ -1,9 +1,9 @@
 [spec]
 format = "1.1"
 format_url = "https://algspec.org/formats/1.1/"
-id = "hnsw"
+id = "hierarchical-navigable-small-world"
 version = "1.0.0"
-canonical_url = "https://algspec.org/specs/hnsw-1.0.0.toml"
+canonical_url = "https://algspec.org/specs/hierarchical-navigable-small-world-1.0.0.toml"
 title = "HNSW — Hierarchical Navigable Small World graphs"
 summary = "Find similar vectors by navigating sparse upper layers and exploring a wider neighborhood at the base. Independently tune graph connectivity, construction effort and query breadth to balance memory, insertion cost, recall and latency."
 status = "draft"
@@ -22,7 +22,7 @@ inputs = ["dense-vector", "vector-stream"]
 access = ["in-memory", "random-access"]
 execution = ["serial"]
 properties = ["randomized", "approximate", "online", "mutable", "incremental"]
-aliases = ["Hierarchical Navigable Small World", "HNSW graph"]
+aliases = ["HNSW", "Hierarchical Navigable Small World", "HNSW graph"]
 tags = ["ann", "knn", "embeddings", "semantic-search", "retrieval-augmented-generation"]
 resources = ["memory", "latency", "cpu", "bandwidth"]
 maturity = "established"

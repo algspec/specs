@@ -57,6 +57,7 @@ The snapshot schema is versioned separately from the TOML format edition and the
 - Published TOML bytes are immutable. The website production build compares against the trusted `inventory/published-releases.json` in `algspec/website`. Removing a release, changing its public path or changing one comment/whitespace byte under an existing ID and version fails.
 - To correct a published release, add a new version file and update `catalog/<id>.json` separately. Never edit the earlier file and never point `/specs/<id>-<version>.toml` to a successor.
 - `.gitattributes` marks TOML files as non-text so Git cannot normalise line endings. Do not run a formatter over `entries/`.
+- New algorithm IDs use spelled-out lowercase names with meaningful qualifiers and a 64-character limit; keep common abbreviations in `classification.aliases`. Apply the naming review only to new or unpublished IDs and preserve published IDs, including legacy acronyms.
 - First-time inventory bootstrap is an explicit editor action, shown in the validator help; it is never automatic in publication.
 - Only `reviewed` or `reproduced` releases with no withdrawal notice are eligible for recommendation, and the catalog must explicitly select one. A draft cannot be recommended. A withdrawal notice overrides the embedded status for selection while preserving the embedded status for historical display.
 

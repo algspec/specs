@@ -2,6 +2,7 @@
 // Not responsible for section semantics, catalog policy, snapshots or file inventory.
 // Used by SpecFileValidator while validating one release file.
 const ID_PATTERN = /^[a-z][a-z0-9]*(-[a-z0-9]+)*$/;
+const MAX_ID_LENGTH = 64;
 const LICENSE_PATTERN = /^[A-Za-z0-9][A-Za-z0-9.+-]{0,95}$/;
 const LANGUAGE_PATTERN = /^[a-z]{2,3}(-[A-Z]{2})?$/;
 const DATE_PATTERN = /^([0-9]{4})-([0-9]{2})-([0-9]{2})$/;
@@ -147,7 +148,7 @@ function isLine(value) {
 }
 
 export function isId(value) {
-  return typeof value === "string" && ID_PATTERN.test(value);
+  return typeof value === "string" && value.length <= MAX_ID_LENGTH && ID_PATTERN.test(value);
 }
 
 export function isVersion(value) {

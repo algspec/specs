@@ -1,9 +1,9 @@
 [spec]
 format = "1.1"
 format_url = "https://algspec.org/formats/1.1/"
-id = "s3-fifo"
+id = "simple-scalable-fifo"
 version = "1.0.0"
-canonical_url = "https://algspec.org/specs/s3-fifo-1.0.0.toml"
+canonical_url = "https://algspec.org/specs/simple-scalable-fifo-1.0.0.toml"
 title = "S3-FIFO — Simple, scalable FIFO cache eviction"
 summary = "Keep frequently requested objects without moving them on every hit. Three FIFO queues give new objects a short trial, remember recent rejections and let reused objects survive multiple eviction passes."
 status = "draft"
@@ -22,7 +22,7 @@ inputs = ["request-stream", "object-id"]
 access = ["streaming", "in-memory", "random-access"]
 execution = ["serial"]
 properties = ["deterministic", "exact", "online", "mutable", "incremental"]
-aliases = ["S3FIFO", "Simple and scalable cache eviction with three static FIFO queues"]
+aliases = ["S3-FIFO", "S3FIFO", "Simple and scalable cache eviction with three static FIFO queues"]
 tags = ["scan-resistance", "one-hit-wonders", "cache-pollution", "second-chance"]
 resources = ["memory", "latency", "cpu", "bandwidth"]
 maturity = "established"

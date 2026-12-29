@@ -1,9 +1,9 @@
 [spec]
 format = "1.1"
 format_url = "https://algspec.org/formats/1.1/"
-id = "fastcdc"
+id = "fast-content-defined-chunking"
 version = "1.0.0"
-canonical_url = "https://algspec.org/specs/fastcdc-1.0.0.toml"
+canonical_url = "https://algspec.org/specs/fast-content-defined-chunking-1.0.0.toml"
 title = "FastCDC — Fast content-defined chunking"
 summary = "Split a byte stream into bounded, variable-length chunks that can realign after insertions and deletions. This 2016 profile skips the minimum prefix and applies two Gear masks to concentrate cuts around a target size."
 status = "draft"
@@ -22,7 +22,7 @@ inputs = ["byte-stream"]
 access = ["sequential", "streaming"]
 execution = ["serial"]
 properties = ["deterministic", "exact", "online"]
-aliases = ["Fast Content-Defined Chunking", "FastCDC 2016 NC level 1"]
+aliases = ["FastCDC", "Fast Content-Defined Chunking", "FastCDC 2016 NC level 1"]
 tags = ["variable-length-chunks", "incremental-backup", "document-archives"]
 resources = ["cpu", "storage", "bandwidth"]
 maturity = "established"

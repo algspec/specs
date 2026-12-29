@@ -8,6 +8,7 @@ An AlgSpec describes one reusable computational method or one closely coupled fa
 
 ### What changed in 1.1
 
+- Algorithm IDs use spelled-out names with meaningful qualifiers and have a 64-character limit. Common abbreviations remain searchable through aliases.
 - Downloads carry the algorithm ID and release in the filename, for example `split-block-bloom-filter-1.0.0.toml`.
 - The required `spec.format_url` points to the documentation for the declared format. The new `spec.canonical_url` identifies the exact TOML release. Only unpublished drafts may omit it.
 - All four public routes for an algorithm share the `/specs/` prefix. The two HTML routes end in a slash. The two download routes end in `.toml`.
@@ -95,6 +96,25 @@ All arrays of records with an id field require unique IDs within that array. IDs
 | change | O | Text | Changes since the preceding release and their impact. |
 | withdrawal | C | Text | Required only for withdrawn. Explain the defect and recommended action. |
 
+### Choosing an algorithm ID
+
+Use the established name of the algorithm or variant, spelled out in lowercase with hyphens between words. The shared 64-character ID limit counts all characters in `spec.id`, including internal hyphens. The separator before the release number, the release number itself and `.toml` are outside the limit. The display title retains its own 160-character limit.
+
+| Method | Canonical `spec.id` | Search alias |
+|---|---|---|
+| Hierarchical Navigable Small World | `hierarchical-navigable-small-world` | HNSW |
+| Adaptive Radix Tree | `adaptive-radix-tree` | ART |
+| Counting Bloom Filter | `counting-bloom-filter` | — |
+| Blocked Bloom Filter | `blocked-bloom-filter` | — |
+
+For example, publish `hierarchical-navigable-small-world-1.0.0.toml` and include `"HNSW"` in `classification.aliases`. Aliases may be shared by several entries. They do not reserve IDs or create download routes.
+
+Before assigning an ID, search existing names and aliases. Reuse the established ID for another release of the same method. If distinct methods share a name, qualify the new ID with the distinguishing technique, variant, application or author's surname. For example, `hoare-partition` and `lomuto-partition` distinguish two partition schemes. Never append an arbitrary number to resolve a collision.
+
+If the full name exceeds 64 characters, remove redundant words or use a shorter descriptive phrase that preserves the distinguishing terms. Keep the full name in `spec.title` or `classification.aliases`. Do not truncate a word, drop the distinguishing qualifier or substitute initials to fit.
+
+Offline validators enforce syntax and length. Catalog editors review the meaning and uniqueness of each new name before publication. Once assigned to a published method, an ID remains reserved for that method even after withdrawal.
+
 ### Release identity and filenames
 
 The pair `(spec.id, spec.version)` identifies one release across all formats. The ID identifies the algorithm or variant. The version identifies the release of its specification. The format selects the schema used to read it. An algorithm at version `1.0.0` can use format `1.1`.
@@ -106,7 +126,7 @@ filename = id + "-" + version + ".toml"
 canonical_url = "https://algspec.org/specs/" + filename
 ```
 
-Use the decoded field values exactly as supplied, after validating their types and syntax. Do not add a `v` prefix, format number, locale, status or date. To parse a canonical name, remove the final `.toml`, split at the **last hyphen**, and validate both parts independently. For example, `fft-2-1.10.3.toml` identifies `fft-2` at version `1.10.3`. The version grammar excludes hyphens, so the split is unique.
+Use the decoded field values exactly as supplied, after validating their types and syntax. Do not add a `v` prefix, format number, locale, status or date. To parse a canonical name, remove the final `.toml`, split at the **last hyphen**, and validate both parts independently. For example, `radix-2-fast-fourier-transform-1.10.3.toml` identifies `radix-2-fast-fourier-transform` at version `1.10.3`. The version grammar excludes hyphens, so the split is unique.
 
 The publication filename must match exactly, including case. When validating a local file with a known basename, warn on a mismatch and report the expected name. Skip that check for an unnamed stream. A user may rename a download without changing its identity. Derive identity from the validated fields inside the file.
 
@@ -424,7 +444,7 @@ For example, if version `1.0.0` is recommended, `/specs/split-block-bloom-filter
 
 ### Publication checks
 
-1. Validate the complete file and require both URLs. Check the canonical filename against the publication path and any download filename supplied through HTTP.
+1. Validate the complete file and require both URLs. For a new ID, apply the naming review in §3. Reject attempts to assign an existing ID to a different method, even at a different version. Check the canonical filename against the publication path and any download filename supplied through HTTP.
 2. Reserve the ID and release pair. Compare previously published content byte for byte or against a trusted release digest. The catalog must reject changed bytes under an existing pair, including whitespace, comments and metadata edits. Republishing identical bytes is idempotent.
 3. Serve the final versioned TOML directly, preserving UTF-8 bytes and line endings. If the response specifies a download filename, use the canonical filename. The publisher should set `Content-Disposition: attachment` with this filename so downloads through the moving alias retain their version.
 4. Verify the staged routes and check public reachability after deployment. Compare the decoded HTTP payload with the release artifact. Verify that the format documentation resolves and the current redirect agrees with the recommendation. Revalidate moving routes when recommendations change. Report unavailable network checks as unverified, independently of offline validity.
@@ -433,7 +453,7 @@ For example, if version `1.0.0` is recommended, `/specs/split-block-bloom-filter
 
 A reader supporting both editions must dispatch on the quoted format before applying closed-record validation. Keep the 1.0 schema for 1.0 files. A 1.0-only reader should report an unsupported format for 1.1.
 
-For an unpublished entry, set `format = "1.1"`, add `format_url`, retain the intended release number and derive the filename. Add `canonical_url` before publication. Do not rename an existing algorithm ID merely to change its filename convention.
+For an unpublished entry, set `format = "1.1"`, add `format_url`, retain the intended release number and derive the filename. Add `canonical_url` before publication. Apply §3 to unpublished IDs and update references before publication. Preserve published IDs, including legacy acronyms.
 
 For a published 1.0 entry, preserve the old file and any working release URL. Publish the migration under a new release number. For example, a metadata-only migration from `1.0.0` to `1.0.1` uses the new version in both the filename and canonical URL. Update `updated` and describe the migration in `change`. Reassess review evidence for the new release under §9. Never copy an earlier release's approval as evidence for the new bytes.
 
@@ -470,7 +490,12 @@ Start each test with an unmodified copy of Appendix A. Mutate only the indicated
 | Supply the same bytes through an unnamed stream | Valid, no filename warning |
 | Publish under an unversioned filename | Reject publication |
 | Change one comment on a previously published release without changing version | Reject replacement despite valid file syntax |
-| Change ID to fft-2 and version to 1.10.3, derive both name and URL correctly | Valid, filename fft-2-1.10.3.toml |
+| Use a syntactically valid 64-character spec.id and regenerate its URL and filename | Valid |
+| Repeat with a 65-character spec.id | Reject file |
+| Use a 65-character ID in relations[].entry | Reject file |
+| Use a syntactically valid 64-character classification tag | Valid |
+| Propose hnsw as a new ID with matching URL and filename | Valid syntax, reject at naming review |
+| Change ID to radix-2-fast-fourier-transform and version to 1.10.3, derive both name and URL correctly | Valid, filename radix-2-fast-fourier-transform-1.10.3.toml |
 | Remove quotes from updated | Invalid type |
 | Set updated to quoted 2026-02-29 | Invalid date |
 | Add assessment.rating | Unknown key |

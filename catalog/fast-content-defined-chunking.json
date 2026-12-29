@@ -1,5 +1,5 @@
 {
-  "id": "s3-fifo",
+  "id": "fast-content-defined-chunking",
   "recommended_version": null,
   "preview_version": "1.0.0",
   "notices": []

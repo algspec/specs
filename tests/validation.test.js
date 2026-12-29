@@ -211,31 +211,100 @@ test("local filename mismatch is a warning offline and a publication error", (t)
   assert.equal(hasFinding(publication, (f) => f.code === "publication-filename-mismatch"), true);
 });
 
-test("id ending in digits and multi-digit version route is intact", (t) => {
+test("multi-part spelled-out id and multi-digit version route is intact", (t) => {
   const fixture = createFixture(t);
+  const id = "radix-2-fast-fourier-transform";
   const { release } = fixture.parse(
     "sliding-argmax-deque",
     "1.0.1",
     (text) =>
       text
-        .replaceAll('id = "sliding-argmax-deque"', 'id = "fft-2"')
+        .replaceAll('id = "sliding-argmax-deque"', `id = "${id}"`)
         .replaceAll('version = "1.0.1"', 'version = "1.10.3"')
         .replaceAll(
-          "https://algspec.org/specs/sliding-argmax-deque-1.10.3.toml",
-          "https://algspec.org/specs/fft-2-1.10.3.toml",
-        )
+          "https://algspec.org/specs/sliding-argmax-deque-1.0.1.toml",
+          `https://algspec.org/specs/${id}-1.10.3.toml`,
+        ),
+    { fileName: `${id}-1.10.3.toml`, directoryName: id },
+  );
+  assert.equal(release.identity.id, id);
+  assert.equal(release.identity.fileName, `${id}-1.10.3.toml`);
+});
+
+test("id ending in digits splits at the last hyphen", (t) => {
+  const fixture = createFixture(t);
+  const id = "fft-2";
+  const { release } = fixture.parse(
+    "sliding-argmax-deque",
+    "1.0.1",
+    (text) =>
+      text
+        .replaceAll('id = "sliding-argmax-deque"', `id = "${id}"`)
+        .replaceAll('version = "1.0.1"', 'version = "1.10.3"')
         .replaceAll(
           "https://algspec.org/specs/sliding-argmax-deque-1.0.1.toml",
-          "https://algspec.org/specs/fft-2-1.10.3.toml",
-        )
-        .replaceAll(
-          "entries/sliding-argmax-deque/sliding-argmax-deque-1.0.1.toml",
-          "entries/fft-2/fft-2-1.10.3.toml",
+          `https://algspec.org/specs/${id}-1.10.3.toml`,
         ),
-    { fileName: "fft-2-1.10.3.toml", directoryName: "fft-2" },
+    { fileName: `${id}-1.10.3.toml`, directoryName: id },
   );
-  assert.equal(release.identity.id, "fft-2");
-  assert.equal(release.identity.fileName, "fft-2-1.10.3.toml");
+  assert.equal(release.identity.id, id);
+  assert.equal(release.identity.fileName, `${id}-1.10.3.toml`);
+});
+
+test("ids are limited to 64 characters in identity, relations and tags", (t) => {
+  const fixture = createFixture(t);
+  const id64 = "a".repeat(64);
+  const id65 = "a".repeat(65);
+
+  function rename(text, id) {
+    return text
+      .replaceAll('id = "sliding-argmax-deque"', `id = "${id}"`)
+      .replaceAll(
+        "https://algspec.org/specs/sliding-argmax-deque-1.0.1.toml",
+        `https://algspec.org/specs/${id}-1.0.1.toml`,
+      );
+  }
+
+  const valid64 = fixture.inspect("sliding-argmax-deque", "1.0.1", (text) => rename(text, id64), {
+    fileName: `${id64}-1.0.1.toml`,
+    directoryName: id64,
+  });
+  assert.ok(valid64.release);
+  assert.equal(valid64.release.identity.id, id64);
+  assert.equal(hasFinding(valid64.findings, (f) => f.code === "invalid-id"), false);
+
+  const invalid65 = fixture.inspect("sliding-argmax-deque", "1.0.1", (text) => rename(text, id65), {
+    fileName: `${id65}-1.0.1.toml`,
+    directoryName: id65,
+  });
+  assert.equal(
+    hasFinding(invalid65.findings, (f) => f.code === "invalid-id" && f.path === "spec/id"),
+    true,
+  );
+
+  const longRelation = fixture.inspect(
+    "sliding-argmax-deque",
+    "1.0.1",
+    (text) =>
+      text.replace(
+        "[assessment]",
+        `[[relations]]\nkind = "alternative"\ntarget = "Another method"\nentry = "${id65}"\nreason = "Fixture relation."\n\n[assessment]`,
+      ),
+    { forPublication: false },
+  );
+  assert.equal(
+    hasFinding(
+      longRelation.findings,
+      (f) => f.code === "invalid-id" && f.path === "relations/0/entry",
+    ),
+    true,
+  );
+
+  const longTag = fixture.inspect("sliding-argmax-deque", "1.0.1", (text) =>
+    text.replace('tags = ["rolling-window", "time-series"]', `tags = ["${id64}"]`),
+  );
+  assert.ok(longTag.release);
+  assert.equal(hasFinding(longTag.findings, (f) => f.code === "invalid-id"), false);
 });
 
 test("publication requires directory to match id", (t) => {

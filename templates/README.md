@@ -4,7 +4,7 @@
 
 ## Authoring sequence
 
-1. Choose the permanent algorithm ID and intended release version once. The release filename is `<id>-<version>.toml`, and `spec.canonical_url` is `https://algspec.org/specs/<id>-<version>.toml`.
+1. Choose the permanent algorithm ID and intended release version once. Use the established algorithm name spelled out in lowercase with hyphens and meaningful semantic qualifiers, at most 64 characters total; keep common abbreviations in `classification.aliases`. Reuse a published ID for later releases and preserve published IDs, including legacy acronyms. The release filename is `<id>-<version>.toml`, and `spec.canonical_url` is `https://algspec.org/specs/<id>-<version>.toml`.
 2. Copy `starter.toml` to `<id>-<version>.toml`. Keep the header fields identical to the filename.
 3. Fill every required field. The validator is offline: it never executes the method or fetches a URL.
 4. The validator scans `entries/` only. To check a draft locally, temporarily place a copy at `entries/<id>/<id>-<version>.toml`, run the validator from a specs checkout (after `pnpm install --frozen-lockfile`), then remove the temporary copy:
