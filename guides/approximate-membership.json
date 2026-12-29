@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 1,
+  "slug": "approximate-membership",
+  "title": "Choose an approximate membership method",
+  "summary": "Compare static and mutable candidate filters by asking whether the set changes, whether deletion is required and how costly a false positive is.",
+  "sections": [
+    {
+      "heading": "Start with the set's lifecycle",
+      "body": "If the set is sealed before queries, a static filter can avoid per-key metadata. If keys arrive and leave online, prefer a mutable filter or maintain a separate delta until a rebuild. Verify every positive against the original records when a false positive could change a result."
+    },
+    {
+      "heading": "Questions to answer before choosing",
+      "body": "Does the set change after construction? Must a known occurrence be removable? How much memory per key is available? Is one cache line per negative probe more important than a second probe? What false-positive rate is acceptable for the verification cost?"
+    },
+    {
+      "heading": "Read the entries in order",
+      "body": "Start with the decision summary of each linked draft. These entries are drafts with no independent review or recommendation yet; they are useful for comparison and testing, not certification."
+    }
+  ],
+  "entryIds": ["split-block-bloom-filter", "vector-quotient-filter", "binary-fuse-filter", "standard-ribbon-filter"]
+}

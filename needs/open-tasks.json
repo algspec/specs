@@ -1,0 +1,41 @@
+{
+  "schemaVersion": 1,
+  "tasks": [
+    {
+      "id": "reproduce-sliding-argmax",
+      "title": "Independently reproduce the sliding argmax reference",
+      "kind": "reproduce",
+      "algorithmId": "sliding-argmax-deque",
+      "version": "1.0.1",
+      "detail": "Implement the deque procedure in a language you do not maintain for this project, run every check and case, and report the implementation revision, failures and deviations.",
+      "needs": "Implementation revision, language, checks run, failures and report."
+    },
+    {
+      "id": "smaller-sliding-tie-failure",
+      "title": "Find a smaller failing case for the tie-handling bug",
+      "kind": "counterexample",
+      "algorithmId": "sliding-argmax-deque",
+      "version": "1.0.1",
+      "detail": "The documented broken variant pops equal values and produces [1,1] for [5,5,1] with k=2. Search for a shorter or clearer input that separates earliest-index behavior from a later-equal implementation.",
+      "needs": "Input, expected output, observed output and your interpreter or code used to obtain it."
+    },
+    {
+      "id": "audit-vqf-boundaries",
+      "title": "Audit the vector quotient boundary and removal rules",
+      "kind": "review",
+      "algorithmId": "vector-quotient-filter",
+      "version": "1.0.0",
+      "detail": "Check header padding, bucket 79 termination, alternate-bank removal and state preservation after rejected insertions against the written invariants.",
+      "needs": "The invariant or step you checked, the reason, and a concrete trace or counterexample."
+    },
+    {
+      "id": "compare-membership-workloads",
+      "title": "Supply equivalent-workload measurements for approximate membership",
+      "kind": "measurements",
+      "algorithmId": "split-block-bloom-filter",
+      "version": "1.0.0",
+      "detail": "Measure operation, workload, hardware, build, protocol, runs, date, values and limitations at an equal false-positive target. Raw throughput from unrelated setups will not be compared.",
+      "needs": "Complete scenario fields, units, statistics and raw protocol."
+    }
+  ]
+}

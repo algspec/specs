@@ -1,0 +1,51 @@
+# AlgSpec 1.1 starter file — intentionally incomplete.
+# It will not pass validation until every required section is authored.
+# Replace the example values and keep the header exactly consistent with the filename.
+
+[spec]
+format = "1.1"
+format_url = "https://algspec.org/formats/1.1/"
+id = "your-algorithm-id"
+version = "0.1.0"
+canonical_url = "https://algspec.org/specs/your-algorithm-id-0.1.0.toml"
+title = "Replace with a short method name"
+summary = "State the problem and the distinguishing feature in one sentence."
+status = "draft"
+language = "en"
+updated = "2026-12-28"
+authors = ["Your Name or Team"]
+license = "CC0-1.0"
+origin = "Describe the derivation, attribution or independent origin of this entry."
+
+[classification]
+kind = "algorithm"
+domains = ["replace-with-a-domain"]
+tasks = ["replace-with-a-task"]
+techniques = ["replace-with-a-technique"]
+inputs = ["replace-with-an-input-shape"]
+access = ["sequential"]
+execution = ["serial"]
+properties = ["deterministic", "exact"]
+
+[assessment]
+applications = ["Describe a workload where this method is a good fit."]
+avoid = ["Describe when another approach is preferable."]
+strengths = ["State a practical advantage."]
+drawbacks = ["State the main cost or limitation."]
+implementation = "moderate"
+difficulty_reason = "Name the hardest implementation task."
+failure_modes = ["Describe how an implementation error appears to a caller."]
+supersession = "unknown"
+
+[contract]
+inputs = "Describe the domain, representation and ordering of inputs."
+outputs = "Describe the result, tie policy and permitted nondeterminism."
+preconditions = ["State a caller obligation, or the single string 'none'."]
+postconditions = ["State an observable guarantee."]
+errors = ["State an invalid input, exhaustion or failure signal."]
+edge_cases = ["State boundary behavior."]
+freedom = ["State decisions left to implementers, or the single string 'none'."]
+
+# Continue with parameters, method, invariants, operations, complexity, costs,
+# performance (one scenario per operation), checks, cases and sources.
+# See templates/example.toml and formats/1.1/Algorithm-Specification-1.1.md.

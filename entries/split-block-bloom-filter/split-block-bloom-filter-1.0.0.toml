@@ -1,0 +1,346 @@
+[spec]
+format = "1.1"
+format_url = "https://algspec.org/formats/1.1/"
+id = "split-block-bloom-filter"
+version = "1.0.0"
+canonical_url = "https://algspec.org/specs/split-block-bloom-filter-1.0.0.toml"
+title = "Split Block Bloom filter with eight 32-bit lanes"
+summary = "Test approximate membership using one 32-byte block per hash. Each insertion sets one bit in each of eight words, allowing a scalar or SIMD lookup within a single aligned block."
+status = "draft"
+language = "en"
+updated = "2026-12-28"
+authors = ["OpenAI ChatGPT"]
+license = "CC0-1.0"
+origin = """
+This entry specializes blocked Bloom filters to Apache Parquet's split block
+mapping. It specifies the in-memory algorithm on prehashed inputs. Parquet
+value encoding, file headers and compression are outside the contract.
+"""
+
+[classification]
+kind = "data-structure"
+domains = ["databases", "information-retrieval"]
+tasks = ["approximate-membership", "candidate-filtering"]
+techniques = ["bloom-filter", "blocking", "multiplicative-hashing", "simd"]
+inputs = ["unsigned-integer", "stream"]
+access = ["random-access", "in-memory"]
+execution = ["serial", "simd"]
+properties = ["deterministic", "approximate", "online", "mutable", "incremental"]
+aliases = ["Split block Bloom filter", "SBBF", "Parquet Bloom filter"]
+tags = ["cache-locality", "insert-only", "bitset"]
+resources = ["latency", "memory", "bandwidth"]
+
+[assessment]
+applications = [
+  "Avoid fetching a column chunk when an equality predicate cannot match.",
+  "Maintain a filter as a text segment grows. Skip the segment if a required trigram is absent and verify surviving candidates against the original text."
+]
+avoid = [
+  "Use a deletion-capable structure for frequent individual removals. Clearing shared bits can hide live keys.",
+  "Use an exact index when a positive answer must prove membership or enumerate records."
+]
+strengths = ["All eight probes share one aligned block.", "Insertions require no key retention, relocation or rebuild while the error rate remains acceptable."]
+drawbacks = ["Uneven block loads can raise the false-positive rate at a fixed space budget.", "Fixed arity limits tuning. Saturated blocks continue accepting inserts while losing selectivity."]
+implementation = "moderate"
+difficulty_reason = "The block index needs the high half of a wide product while each lane needs a wrapped product. Confusing these operations breaks interoperability."
+failure_modes = ["Using different hash encodings during build and query can hide members.", "Unsynchronized read-modify-write updates can lose set bits.", "Treating a positive as proof can return a spurious result."]
+supersession = "unknown"
+selection_advice = "Compare verified query cost at equal observed false-positive rates. Blocking is particularly useful when the array exceeds cache and exact verification is expensive."
+portability = "Unsigned arithmetic and scalar word operations suffice. Byte order matters when exchanging the block payload."
+
+[[relations]]
+kind = "variant-of"
+target = "Blocked Bloom filter"
+reason = "A general blocked filter confines probes to a chosen block. This split variant additionally assigns one probe to each disjoint 32-bit word."
+sources = ["parquet"]
+
+[[relations]]
+kind = "alternative"
+target = "Binary fuse filter"
+reason = "Binary fuse filters suit sealed sets where rebuilding is acceptable. This filter supports incremental insertion into a fixed allocation."
+
+[[relations]]
+kind = "alternative"
+target = "Vector quotient filter"
+reason = "A vector quotient filter supports deletion of known occurrences but may reject an insertion when both candidates fill. Here saturation increases false positives without refusing inserts."
+
+[contract]
+inputs = """
+Create takes an integer block count z. Insert and may-contain take a filter
+and an unsigned 64-bit hash h. The caller maps equal keys to identical hashes.
+For Parquet use XXH64 with seed zero on the prescribed physical value bytes.
+All array and bit indices start at zero.
+"""
+outputs = "Create returns a new empty filter. Insert returns no value. May-contain returns true for a possible member and false for a definite absence."
+preconditions = ["Keep the block count and key-to-hash mapping fixed for the filter lifetime.", "Serialize updates and exclude overlapping reads during mutation."]
+postconditions = ["After insert(h), all subsequent queries for h return true.", "Insertion only sets bits in the selected block. Queries are read-only.", "Insertion order and repeated copies of the same hash do not affect the resulting bitset."]
+errors = [
+  "Reject an invalid block count with invalid-size before allocation. Return no-storage if the byte count cannot be represented or allocated. Publish no partial filter.",
+  "Reject an invalid hash with invalid-hash before reading or writing the array. Preserve all state."
+]
+edge_cases = ["An empty filter returns false even for zero.", "With one block, all high halves select the same block.", "A full block accepts all subsequent inserts and returns true for every hash mapped to it.", "A zero low half selects bit zero in every lane."]
+freedom = ["Choose scalar or SIMD evaluation, short-circuit order and local error encodings. Preserve the block mapping, lane order and logical bits."]
+accuracy = """
+There are no false negatives under the contract. A nonmember can pass if
+other insertions set all its selected bits. Given k independent uniform
+low halves in the selected block, a particular bit in a lane is set with
+probability 1-(31/32)^k because each odd multiplier permutes 32-bit values.
+Approximating lanes as independent gives g(k) = (1-(31/32)^k)^8.
+For n independent uniform hashes, let p[j] be the fraction of high halves
+selecting block j. Estimate the absent-query rate by summing over j the
+quantity p[j] * E[g(K)] with K distributed as Binomial(n,p[j]).
+For equal blocks and large z, Poisson(n/z) approximates that occupancy.
+Using only g(n/z) ignores the variation in block load. Lanes share a low
+half, so this estimate is not exact. Skew or deliberate collisions can
+drive the rate to one. Repeating a query on unchanged state is deterministic.
+"""
+
+[[parameters]]
+id = "z"
+type = "integer"
+meaning = "Number of 256-bit blocks. Each adds 32 bytes of payload. Any integer in range is valid."
+min = 1
+max = 2147483647
+guidance = "For n expected distinct, well-distributed hashes and a target near 1%, start with max(1,ceil(10.5*n/256)) blocks using the Parquet sizing table. Test the actual workload and increase space if needed. A container format may impose a smaller byte limit."
+
+[method]
+state = """
+The filter owns z blocks. Each holds eight unsigned 32-bit words W[b,i].
+Word i begins at byte 32*b + 4*i in the little-endian payload. Bit zero
+is the least significant bit. The fixed multiplier array in lane order is
+[0x47b6137b, 0x44974d91, 0x8824ad5b, 0xa2b7289d,
+ 0x705495c7, 0x2df1424b, 0x9efc4947, 0x5c6bfb31].
+"""
+steps = """
+CREATE
+Check 1 <= z < 2^31 and integrality. Compute 32*z with checked wide
+arithmetic. Allocate the payload and clear all words before returning it.
+
+ADDRESS AND MASK
+Validate 0 <= h < 2^64 and integrality. Let U = 2^32.
+Set a = floor(h/U) and x = h mod U.
+Compute b = floor((a*z)/U) using the full unsigned 64-bit product.
+For i from 0 through 7, with multiplier s[i] from state, compute
+    y[i] = (x * s[i]) mod U
+    bit[i] = floor(y[i] / 2^27)
+    M[i] = 2^bit[i] represented as an unsigned 32-bit word.
+
+INSERT
+For each lane i store W[b,i] OR M[i] into W[b,i].
+
+MAY-CONTAIN
+For each lane i, return false if (W[b,i] AND M[i]) equals zero.
+Return true after all eight lanes pass.
+"""
+correctness = """
+Since a < U, the selected block is in [0,z). Each wrapped product is
+less than U, giving a bit index in [0,31]. Starting from zero, OR maintains
+the union of all masks previously inserted into each block. Thus every
+member's bits remain set, and any missing required bit excludes membership.
+Different hashes can contribute individual bits or share an entire mask.
+The converse implication therefore fails. Initialization visits z finite
+blocks and every subsequent loop visits at most eight lanes.
+"""
+pitfalls = [
+  "Replacing multiply-high by a remainder changes placement, even for powers of two.",
+  "Keep the low 32 bits of a lane product before shifting. Use a logical right shift and an unsigned one for bit 31.",
+  "Do not resize a populated array in place. Rebuild from original hashes when z changes.",
+  "An all-lanes test requires every requested bit. Testing whether any lane intersects the mask gives incorrect positives."
+]
+optimizations = [
+  "Align the first block to 32 bytes so each block lies within one 64-byte cache line. A 32-byte stride alone cannot guarantee this.",
+  "Broadcast x into eight lanes, multiply low words by the salt vector, shift right by 27 and shift eight unsigned ones by the resulting counts. Test whether M AND NOT W is entirely zero.",
+  "For sparse filters compare scalar early exit with a full vector test. Batch independent lookups to overlap cache misses."
+]
+implementation_notes = ["In C# widen the high half to ulong before multiplying by z. Use unchecked uint multiplication for lane products and 1u for the shift base. Use long or wider offsets for large payloads."]
+example = """
+With z=3 and h=0x55555556deadbeef, the high half times three is
+0x100000002, selecting block 1. The low half gives lane positions
+[29,15,12,14,13,25,24,21]. Inserting h again changes no word.
+A probe for 0x55555555deadbeef selects block 0 and fails if it is empty.
+"""
+
+[[invariants]]
+id = "union"
+statement = "Each word equals the OR of its lane masks over all hashes inserted into that block, with the empty OR equal to zero."
+when = "After creation and at every completed operation."
+
+[[invariants]]
+id = "locality"
+statement = "Each valid hash selects exactly one in-range block and exactly one bit per lane."
+when = "After computing the address and masks."
+
+[[operations]]
+id = "create"
+behavior = "Allocate and initialize a zeroed filter of z blocks."
+invariants = ["union"]
+
+[[operations]]
+id = "insert"
+behavior = "Set all eight mask bits in the chosen block without clearing any bit."
+invariants = ["locality", "union"]
+
+[[operations]]
+id = "may-contain"
+behavior = "Test inclusion of the requested mask in the selected block."
+invariants = ["locality", "union"]
+
+[complexity]
+symbols = ["z = allocated blocks"]
+model = "Word RAM with constant-cost unsigned 32-bit and 64-bit operations. Excludes preprocessing of source keys and exact verification."
+space = "32*z bytes of payload plus O(1) descriptor and temporary words. Excludes alignment padding and allocator metadata."
+reason = "Initialization clears eight words per block. Updates touch eight words in one block. Queries inspect one through eight words there."
+
+[[costs]]
+operation = "create"
+worst = "Theta(z)"
+typical = "Sequential clearing of 32*z bytes with eager initialization."
+
+[[costs]]
+operation = "insert"
+worst = "O(1)"
+typical = "One block selection and eight masked word updates, independent of occupancy."
+
+[[costs]]
+operation = "may-contain"
+worst = "O(1)"
+typical = "One block selection and one vector test or up to eight scalar comparisons. Hits require all lanes."
+
+[[performance]]
+id = "initialization"
+operation = "create"
+basis = "analytical"
+workload = "Create one filter with z=4194304 and eagerly initialize all blocks."
+environment = "Single CPU thread with 64-byte cache lines and aligned contiguous DRAM."
+expectation = "Clear 128 MiB sequentially. First-touch costs can dominate short-lived indexes."
+bottlenecks = ["Store bandwidth and page allocation."]
+sensitivity = "Doubling z doubles the cleared payload. Demand-zero storage can defer physical work."
+comparison = "An ordinary Bloom filter with the same bit budget clears the same number of bytes."
+evidence = "4194304 * 32 = 134217728 bytes across 2097152 aligned cache lines."
+limitations = "Payload only. No prediction of elapsed time or physical write amplification."
+
+[[performance]]
+id = "random-updates"
+operation = "insert"
+basis = "analytical"
+workload = "Insert 100 million independent uniform hashes into 4194304 blocks in random order."
+environment = "One writer, 32-byte aligned payload, 64-byte cache lines and a last-level cache smaller than 128 MiB."
+expectation = "Each update modifies one cache line. At completion the mean block load is about 23.84 hashes, with heavier blocks losing selectivity first."
+bottlenecks = ["Random write allocation and dirty-line eviction."]
+sensitivity = "Repeated hashes improve locality and set no new bits. Biased high halves concentrate writes and can saturate a small subset."
+comparison = "An ordinary Bloom filter setting seven uniform positions in the same array generally touches close to seven lines per insert."
+evidence = "Two aligned blocks fit per line. The mean assignment count is 100000000/4194304. Seven independent probes among 2097152 lines have at most 21/2097152 probability of any line collision by the union bound."
+limitations = "Counts distinct addressed lines. Cache hits, write combining and hardware prefetch affect actual transfers."
+
+[[performance]]
+id = "absent-probes"
+operation = "may-contain"
+basis = "analytical"
+workload = "One million independent absent probes after 100 million uniform inserts into 4194304 blocks."
+environment = "Single CPU thread, aligned 128 MiB bitset, 64-byte lines, fixed salts in registers and random probes exceeding cache capacity."
+expectation = "Each query addresses one payload line. The occupancy model predicts roughly 9140 false positives per million absent probes."
+bottlenecks = ["Random cache misses and downstream verification of false positives."]
+sensitivity = "An unaligned block may straddle two lines. Cache-resident arrays reduce the value of blocking. Saturation increases verification work."
+comparison = "A conventional seven-probe filter can stop on its first missing bit. Its negative probes often touch fewer than seven lines, while full hits typically need all seven probes."
+evidence = "Sum exp(-lambda)*lambda^k/k! * (1-(31/32)^k)^8 for k=0..150 with lambda=100000000/4194304. Multiply by one million for the expected count."
+limitations = "Poisson occupancy and independent-lane approximation. The eight actual products share x. No latency benchmark is implied."
+
+[[observations]]
+scenario = "initialization"
+metric = "memory"
+unit = "bytes"
+statistic = "capacity"
+value = 134217728
+scope = "Reserved block payload for 4194304 blocks."
+
+[[checks]]
+id = "fixtures"
+operations = ["create", "insert", "may-contain"]
+kind = "example"
+cases = ["bad-size", "empty", "zero", "boundary", "maximum", "duplicate", "neighbor", "alias", "invalid"]
+procedure = """
+Create z blocks. Insert each unsigned hexadecimal hash in put in order.
+If query is present return its Boolean result. For insert cases report
+the final selected block index and its 32 bytes in increasing address
+order as lowercase hexadecimal. All other blocks in these fixtures must
+remain zero. Reject invalid requests before mutation.
+"""
+acceptance = "Match all values and error categories exactly."
+
+[[checks]]
+id = "lanes"
+operations = ["create", "insert", "may-contain"]
+kind = "numerical"
+invariants = ["locality", "union"]
+procedure = "Create one block. Insert h=j*2^27 for j=0 through 31. After each insertion count set bits in each word and query all inserted hashes. After the last insert probe hashes 0 through 65535."
+acceptance = "After step j every word contains j+1 bits because each odd salt permutes residues modulo 32. All members pass. The saturated block accepts all 65536 probes."
+
+[[checks]]
+id = "distribution"
+operations = ["create", "insert", "may-contain"]
+kind = "statistical"
+seed = 42
+procedure = "Using Python 3.12 random.Random(42), take 126214 consecutive getrandbits(64) draws. Confirm uniqueness. Create 1024 blocks, insert the first 26214 draws, recheck every member, then count positives among the remaining 100000."
+acceptance = "No false negatives and exactly 1185 positives for this fixed stream. This regression count does not bound other distributions."
+
+[[cases]]
+id = "bad-size"
+operation = "create"
+input = '{"z":0}'
+error = "invalid-size"
+
+[[cases]]
+id = "empty"
+operation = "may-contain"
+input = '{"z":1,"put":[],"query":"0x0"}'
+expected = 'false'
+
+[[cases]]
+id = "zero"
+operation = "insert"
+input = '{"z":1,"put":["0x0"]}'
+expected = '{"block":0,"bytes":"0100000001000000010000000100000001000000010000000100000001000000"}'
+
+[[cases]]
+id = "boundary"
+operation = "insert"
+input = '{"z":3,"put":["0x55555556deadbeef"]}'
+expected = '{"block":1,"bytes":"0000002000800000001000000040000000200000000000020000000100002000"}'
+
+[[cases]]
+id = "maximum"
+operation = "insert"
+input = '{"z":3,"put":["0xffffffffffffffff"]}'
+expected = '{"block":2,"bytes":"0000800000008000004000000008000000000200000000040010000000001000"}'
+
+[[cases]]
+id = "duplicate"
+operation = "insert"
+input = '{"z":1,"put":["0x1","0x1"]}'
+expected = '{"block":0,"bytes":"0001000000010000000002000000100000400000200000000000080000080000"}'
+
+[[cases]]
+id = "neighbor"
+operation = "may-contain"
+input = '{"z":3,"put":["0x55555556deadbeef"],"query":"0x55555555deadbeef"}'
+expected = 'false'
+
+[[cases]]
+id = "alias"
+operation = "may-contain"
+input = '{"z":3,"put":["0x55555556deadbeef"],"query":"0x55555557deadbeef"}'
+expected = 'true'
+note = "A deliberate false positive. Both hashes select block 1 and have identical low halves."
+
+[[cases]]
+id = "invalid"
+operation = "insert"
+input = '{"z":1,"put":["0x10000000000000000"]}'
+error = "invalid-hash"
+
+[[sources]]
+id = "parquet"
+kind = "standard"
+title = "Apache Parquet file format — Bloom Filter"
+locator = "https://parquet.apache.org/docs/file-format/bloomfilter/"
+note = "Technical Approach and Sizing an SBBF define the block structure, salt constants, hash mapping and approximate sizing guidance."

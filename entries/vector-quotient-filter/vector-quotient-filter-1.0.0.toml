@@ -1,0 +1,447 @@
+[spec]
+format = "1.1"
+format_url = "https://algspec.org/formats/1.1/"
+id = "vector-quotient-filter"
+version = "1.0.0"
+canonical_url = "https://algspec.org/specs/vector-quotient-filter-1.0.0.toml"
+title = "Vector quotient filter with reversible two-bank placement"
+summary = "Test approximate membership of prehashed keys using two candidate 64-byte blocks. Store one byte per occurrence plus shared bucket metadata and support deletion of known occurrences."
+status = "draft"
+language = "en"
+updated = "2026-12-28"
+authors = ["OpenAI ChatGPT"]
+license = "CC0-1.0"
+origin = """
+Adapted from the supplied Vector Quotient Filters guide. The paper describes
+the VQF family. This entry fixes the guide's two-bank translation, byte layout
+and update policy. It makes no binary compatibility claim for other VQFs.
+"""
+
+[classification]
+kind = "data-structure"
+domains = ["information-retrieval", "databases"]
+tasks = ["approximate-membership", "candidate-filtering"]
+techniques = ["quotient-filter", "two-choice-hashing", "unary-coding", "simd"]
+inputs = ["unsigned-integer", "multiset"]
+access = ["in-memory", "random-access"]
+properties = ["deterministic", "approximate", "online", "mutable", "incremental"]
+execution = ["serial", "simd"]
+aliases = ["VQF", "Vector Quotient Filter"]
+tags = ["fingerprints", "deletion", "rank-select"]
+resources = ["memory", "latency", "bandwidth"]
+
+[assessment]
+applications = [
+  "Skip expensive record reads when most proposed (record ID, trigram) pairs are absent. Verify surviving records against the original text.",
+  "Maintain a compact admission filter over a changing collection when the owner tracks successful inserts exactly."
+]
+avoid = [
+  "Use an inverted index to enumerate records for a term. A membership query requires a proposed key.",
+  "Use an exact multiset when the structure itself must authorize deletion or report exact counts."
+]
+strengths = ["One stored copy per insert, two bounded probes, no eviction chain.", "Eighty buckets share the same 48 slots, so a hot bucket can borrow all available space in its block."]
+drawbacks = ["Two full candidates can reject insertion despite free space elsewhere.", "Packed updates move neighboring tags. Resizing generally requires replaying the original hashes."]
+implementation = "moderate"
+difficulty_reason = "A scalar implementation must keep unary run lengths and packed bytes synchronized across the 64-bit boundary."
+failure_modes = ["Skipping an insert after a positive probe loses multiplicity.", "Deleting on a false positive can erase a live key.", "Changing offsets or hash encoding while populated can hide existing keys."]
+supersession = "unknown"
+selection_advice = "Measure first insertion failure and the cost of verifying candidates at the intended load. Keep an exact overflow path if every insert must be accepted."
+portability = "Scalar operations suffice. Efficient vector masks, population count and bit selection affect throughput."
+
+[[relations]]
+kind = "variant-of"
+target = "Vector Quotient Filters"
+reason = "Fixed translations between equal banks make each fingerprint recoverable from either location. This constrains the available block pairs."
+sources = ["paper", "guide"]
+
+[[relations]]
+kind = "alternative"
+target = "Bloom filter"
+reason = "A conventional bit Bloom filter can avoid packed shifts for insert-only use. This profile also supports deleting individual known occurrences."
+
+[contract]
+inputs = """
+Create takes an integer B and an ordered table d of 256 integer offsets.
+Subsequent calls take an unsigned 64-bit hash h. The caller supplies the same
+hash for every occurrence and query of a key. All indices start at zero.
+"""
+outputs = """
+create returns an empty filter. may-contain returns a Boolean. try-insert
+returns inserted or both-blocks-full. remove-known-present returns true on
+removal and false on a diagnostic miss. Use bank A first on ties and searches.
+"""
+preconditions = [
+  "Supply exclusive access during mutation and keep the hash function, encoding and seed stable.",
+  "For deletion, independently establish an outstanding successful insertion of the requested key. A positive probe is insufficient."
+]
+postconditions = [
+  "The filter owns an immutable copy of d. Queries leave the filter unchanged.",
+  "Each accepted insertion adds one occurrence, even on a fingerprint hit. Each successful authorized removal consumes one occurrence.",
+  "Every outstanding occurrence probes true. A negative probe excludes the key among successful inserts still live."
+]
+errors = [
+  "Reject B outside the stated bounds or not a power of two with invalid-size, then reject a malformed or out-of-range table with invalid-offsets. Allocation failure returns no-storage. Publish no partial filter.",
+  "Reject noninteger or out-of-range hashes with invalid-hash before accessing blocks.",
+  "Both-blocks-full and a diagnostic removal miss leave all bytes unchanged. A miss signals inconsistent state or caller bookkeeping. An unauthorized deletion can also succeed silently."
+]
+edge_cases = [
+  "An empty filter rejects all probes, including tag zero. Both 0 and 255 are valid tags.",
+  "The banks remain distinct for B = 1 or offset zero. At most 96 copies of a single fingerprint can coexist.",
+  "A positive probe may persist after the final removal of one key if another key shares its fingerprint."
+]
+freedom = ["Choose scalar or vector matching, equivalent bit operations, allocation strategy and local result encodings. Preserve the specified placement and byte order."]
+accuracy = """
+For a fixed state, a probe is positive exactly when its (primary bucket, tag)
+class is occupied. Distinct keys may share a class. Let D be the number of
+distinct live classes and M = 80B. For an independent absent query uniform
+over classes the false-positive probability is D/(256M). For uniform 64-bit
+hashes the exact probability sums, over occupied (p,t), the weights
+(ceil((p+1)*2^56/M) - ceil(p*2^56/M))/2^64. Scaling gives slightly unequal
+bucket widths. The alternate represents the same class. Skewed queries can
+have error rates up to one. No distribution assumption is needed for negatives.
+"""
+
+[[parameters]]
+id = "b"
+type = "integer"
+meaning = "B blocks per bank, a power of two. The two banks provide 96B physical slots. This profile bounds M below 2^56."
+min = 1
+max = 562949953421312
+guidance = "For n expected live occurrences and target load a in (0,1), round max(1,ceil(n/(96a))) up to a power of two. Check allocation limits and test skew. Capacity alone cannot guarantee admission."
+
+[method]
+state = """
+Two banks A and B each contain B consecutive blocks. Store A first.
+Each block holds a 128-bit little-endian header H followed by 48 tag bytes.
+From bit 0 upward encode each of 80 buckets as one zero per live tag followed
+by a one. Fill high padding with ones. Tags occupy a dense prefix in bucket
+order, with insertion order within each run. Unused bytes are zero.
+The offset table has 256 unsigned 64-bit entries in [0,M). Repeats are legal.
+"""
+steps = """
+CREATE
+Validate B, set M = 80*B and validate d. Check allocation arithmetic before
+reserving 128*B block bytes and copying d. Fill each block with 16 bytes of
+0xff and 48 bytes of 0x00. Return the initialized filter.
+
+ADDRESS
+Validate h. Set t = h mod 256 and u = floor(h/256).
+Compute p = floor(u*M/2^56) with an exact wide product.
+Set q = (p+d[t]) mod M. Search (A,p) then (B,q).
+For either bucket x use block floor(x/80) within its bank and local b = x mod 80.
+
+RUN AND MATCH
+Let used = 128 - popcount(H). Let S(b) be the position of the b-th one
+counting the first one as number zero. Define E(b) = S(b)-b and E(-1) = 0.
+For local bucket b the live slots are [L,R) = [E(b-1),E(b)).
+Build a mask with bit i set iff tag byte i equals t, for 0 <= i < 48.
+If zero, report no match in this block. Otherwise intersect it with
+(2^R - 1) XOR (2^L - 1). A nonzero result identifies a match at the
+lowest set bit. Equivalently scan only [L,R) from left to right.
+
+MAY-CONTAIN
+Return true on the first match. After an A miss always test B, even if A
+has free slots. Return false after two misses.
+
+TRY-INSERT
+Read both occupancies. If both equal 48 return both-blocks-full.
+Choose the less occupied block, preferring A on equality. Compute j = S(b)
+and R = j-b in that block before mutation. Move slots [R,used) one place
+right, starting at the highest live slot. Write t at R.
+Move old bits j through 126 up one position, highest first, discarding
+the padding one at 127. Set bit j to zero. Return inserted.
+
+REMOVE-KNOWN-PRESENT
+Find the first matching slot i in search order. If absent return false.
+In the matching block compute j = S(b) before mutation. Move [i+1,used)
+one slot left in increasing order. Clear slot used-1. Delete the zero at
+j-1 by moving bits j through 127 down one position, lowest first.
+Set bit 127 to one. Return true.
+"""
+correctness = """
+The first b terminators consume b positions before S(b). All other preceding
+positions count tags through bucket b, giving E(b). Appending a zero before
+the terminator and inserting a byte at E(b) increase just that run by one.
+A nonfull block has a spare padding one. Removing a matched byte and the last
+zero of its nonempty run reverses the length change. Neighboring runs keep
+their contents. The mask excludes other buckets and all unused bytes.
+
+Given t and q, recover p = (q + M - d[t]) mod M. Thus a match in either
+bank belongs to exactly the requested class. The sum of its two stored
+counts equals the number of outstanding occurrences in that class by
+induction from zero. Any authorized deletion can consume either copy.
+If any key remains live its class count stays positive. Every loop has
+a finite bound given by the allocation, header width or slot count.
+"""
+pitfalls = [
+  "A zero-filled header denotes no terminators. Explicitly write all header ones.",
+  "Use a wide product before shifting. Truncating to 64 bits changes the address.",
+  "Independent secondary hashes can let different classes share just one location, making deletion unsafe.",
+  "Do not skip an alternate probe after a deletion frees primary space."
+]
+optimizations = [
+  "Compare 32 plus 16 bytes or three groups of 16. Widen masks before combining. Avoid reads beyond the block.",
+  "Use the low word population count to select a word, adjust the rank, then select within that word. Benchmark against a scalar scan.",
+  "Align the bank base to 64 bytes on machines with 64-byte cache lines. Test run-first scanning against compare-first masking for frequent zero tags."
+]
+implementation_notes = [
+  "Choose well-spread seeded offsets outside create, without replacement when M permits and with balanced repeats otherwise. Persist the resulting table for replay.",
+  "In C# use UInt128 for u*M and header shifts, ulong for masks and overlap-safe Span.CopyTo for tag moves. Guard shifts by the full word width."
+]
+example = """
+With B = 2 and d[t] = t, hashes 7 and 263 both map to (p=0,t=7,q=7).
+Insert 7 into A and 263 into B. Removing 263 first consumes the A copy.
+A probe for 7 still succeeds in B. Removing 7 empties both runs.
+"""
+
+[[invariants]]
+id = "directory"
+statement = "Each header contains at least 80 ones and only ones after terminator 79. E(79) equals used in [0,48]."
+when = "At every public operation boundary on a valid filter."
+
+[[invariants]]
+id = "packing"
+statement = "Each run occupies its exact prefix-sum interval. These intervals partition [0,used) and the remaining bytes are zero."
+when = "After creation and each completed update."
+
+[[invariants]]
+id = "multiplicity"
+statement = "For every (p,t), the number of t bytes in A[p] and B[(p+d[t]) mod M] together equals its live occurrence count."
+when = "After every legal operation, including rejected insertions."
+
+[[operations]]
+id = "create"
+behavior = "Validate configuration and initialize both banks and the owned offset table."
+invariants = ["directory", "packing", "multiplicity"]
+
+[[operations]]
+id = "may-contain"
+behavior = "Report whether either candidate run contains the tag."
+invariants = ["directory", "packing", "multiplicity"]
+
+[[operations]]
+id = "try-insert"
+behavior = "Append one occurrence to the less occupied candidate or report local exhaustion."
+invariants = ["directory", "packing", "multiplicity"]
+
+[[operations]]
+id = "remove-known-present"
+behavior = "Consume the first matching copy of an independently confirmed live occurrence."
+invariants = ["directory", "packing", "multiplicity"]
+
+[complexity]
+symbols = ["B = block count per bank"]
+model = "Word RAM with constant-cost fixed-width arithmetic and resident memory. Excludes hash generation, owner bookkeeping and synchronization."
+space = "128B + 2048 bytes for blocks and offsets plus O(1) words of descriptors and scratch. Excludes allocator overhead and caller inputs."
+reason = "Creation initializes 2B blocks. Later calls inspect at most two 128-bit headers and two 48-byte arrays and modify at most one block. Even scalar select and shifts are bounded."
+
+[[costs]]
+operation = "create"
+worst = "Theta(B)"
+typical = "Theta(B) for a valid allocated filter, with sequential initialization."
+
+[[costs]]
+operation = "may-contain"
+worst = "O(1)"
+typical = "One block on primary hits, two for negatives and alternate-only hits."
+
+[[costs]]
+operation = "try-insert"
+worst = "O(1)"
+typical = "Two occupancy reads and one packed update on success. No relocation retries."
+
+[[costs]]
+operation = "remove-known-present"
+worst = "O(1)"
+typical = "One or two probes and one compaction for a legal removal."
+
+[[performance]]
+id = "initialize"
+operation = "create"
+basis = "analytical"
+workload = "Create one empty filter with B = 1048576 and a prepared offset table."
+environment = "Single CPU thread, contiguous DRAM, sequential stores, 64-byte lines."
+expectation = "Initialization touches 128 MiB of blocks before the first query. Repeated construction can dominate short batches."
+bottlenecks = ["First-touch page faults and store bandwidth."]
+sensitivity = "Halving B halves block traffic. Small filters still copy a 2 KiB table."
+comparison = "An equally sized zero-initialized bitmap can exploit demand-zero pages until touched. Every VQF header needs explicit ones."
+evidence = "2 * 1048576 * 64 = 134217728 block bytes plus 256 * 8 offset bytes."
+limitations = "Payload size only. Actual memory traffic depends on allocation and write policy."
+
+[[performance]]
+id = "negative-probes"
+operation = "may-contain"
+basis = "analytical"
+workload = "B = 1048576, 75497472 distinct live classes at 75% slot load, one million independent absent queries uniform over classes."
+environment = "One thread, aligned 64-byte lines, hot offset table, random probes over a 128 MiB array larger than last-level cache."
+expectation = "Nearly all probes read two blocks. Expect about 3516 false positives requiring verification per million absent queries."
+bottlenecks = ["Random line fills and downstream verification."]
+sensitivity = "Primary hits save the second probe. Repeated classes lower distinct occupancy at equal load. Correlated queries can concentrate errors."
+comparison = "A one-block blocked Bloom filter probes one line for the same negative workload. Its error rate depends on its bit budget and hash count."
+evidence = "75497472 / (256 * 80 * 1048576) = 0.003515625. Every true negative checks two distinct bank blocks."
+limitations = "Conditional on the stated populated state and query distribution. No admission guarantee or timing measurement."
+
+[[performance]]
+id = "balanced-inserts"
+operation = "try-insert"
+basis = "analytical"
+workload = "B = 1024, dispersed hashes, successful insertions conditioned on 36 live tags in each candidate and a uniformly distributed local bucket independent of run lengths."
+environment = "Single thread, aligned blocks resident in private cache, scalar overlap-safe moves."
+expectation = "Both headers are read. The chosen block shifts about 18 existing tag bytes on average, plus a header update."
+bottlenecks = ["Run selection, overlapping copies and stores to the selected line."]
+sensitivity = "Late buckets move fewer bytes. A repeated fingerprint alone exhausts its two blocks after 96 copies regardless of B."
+comparison = "Appending to an unsorted fixed array at the same occupancy moves no existing bytes but gives up the bucket restriction during matching."
+evidence = "For independent uniform existing and target buckets the chance an existing tag follows the target run is 79/160. Thus 36 * 79/160 = 17.775 bytes."
+limitations = "Assumes uniform existing bucket marginals. Counts moved payload only. Load balancing and skew can change the distribution."
+
+[[performance]]
+id = "packed-removals"
+operation = "remove-known-present"
+basis = "analytical"
+workload = "B = 1024, remove one uniformly sampled live occurrence from a snapshot with 36 tags per block and no repeated classes. Restore before each trial."
+environment = "One CPU thread, 128 KiB of aligned blocks in cache, vector comparisons and scalar compaction."
+expectation = "Average 1.5 candidate probes and 17.5 shifted tag bytes per removal, plus clearing one byte and updating the header."
+bottlenecks = ["Alternate lookup on bank B hits and dependent stores during compaction."]
+sensitivity = "Deletion near the tail moves little data. Repeated classes bias the selected copy toward A and earlier slots."
+comparison = "A tombstone array avoids immediate shifts but leaves holes to track or reclaim."
+evidence = "Equal bank populations and unique classes give (1+2)/2 probes. Uniform slot i in 0..35 gives mean 35-i of 17.5."
+limitations = "Excludes restoring the snapshot and proving ownership. This is a conditional work estimate."
+
+[[observations]]
+scenario = "initialize"
+metric = "memory"
+unit = "bytes"
+statistic = "capacity"
+value = 134219776
+scope = "Both banks and the owned offset table only."
+
+[[observations]]
+scenario = "negative-probes"
+metric = "error-rate"
+unit = "fraction"
+statistic = "mean"
+value = 0.003515625
+scope = "Expected false positives per absent query uniform over fingerprint classes."
+
+[[checks]]
+id = "traces"
+operations = ["create", "may-contain", "try-insert", "remove-known-present"]
+kind = "example"
+cases = ["empty", "bad-size", "bad-table", "zero", "wrong-run", "collision", "alternate", "boundary", "local-full", "invalid-hash"]
+procedure = """
+Each input starts with create(b,d), using d[t] = t mod (80*b) unless
+override supplies [index,value]. Each step is [operation,hash] with an
+optional third integer giving the repetition count. Hash strings are
+unsigned hexadecimal. Run steps in order on the same filter. Compare the
+final result only. Every setup insertion must succeed and every setup
+removal must return true. For create success report the number of live
+slots across both banks. On rejection compare state with a pre-call copy.
+"""
+acceptance = "Match every final value or error and preserve state on rejection."
+
+[[checks]]
+id = "class-census"
+operations = ["may-contain", "try-insert", "remove-known-present"]
+kind = "numerical"
+invariants = ["multiplicity"]
+procedure = """
+Use B = 1 and d[t] = t mod 80. Insert hashes 0 through 63 once each.
+For every p in 0..79 and t in 0..255 query h = 256*ceil(p*2^56/80)+t+256.
+These hashes are absent and each represents a different class. Repeat the
+census after removing hashes 0 through 31, then after removing 32 through 63.
+"""
+acceptance = "Exactly 64, 32 and 0 positives among 20480 queries respectively. Each positive must have p = 0 and a still-live tag. All remaining original hashes must probe true."
+
+[[checks]]
+id = "packed-oracle"
+operations = ["create", "try-insert", "may-contain", "remove-known-present"]
+kind = "differential"
+invariants = ["directory", "packing", "multiplicity"]
+procedure = """
+For B in 1,2,4 set M = 80B and d[t] = (37*t+13) mod M. Model each
+bucket as a list. For i from 0 through 192B-1 insert the hash
+256*ceil(((79*i+63) mod M)*2^56/M) + ((17*i) mod 256).
+In the model sum list lengths per candidate block and append to the
+shorter block, A on ties, refusing if both full. Remove accepted hashes in
+reverse order, taking the first equal tag in A then B. After every call
+re-encode each block from the lists, compare bytes and probe every live hash.
+"""
+acceptance = "Identical statuses, headers and tag arrays at every step, no missing live hash, and restoration of the initial empty blocks."
+
+[[cases]]
+id = "empty"
+operation = "create"
+input = '{"b":1}'
+expected = '0'
+
+[[cases]]
+id = "bad-size"
+operation = "create"
+input = '{"b":3}'
+error = "invalid-size"
+
+[[cases]]
+id = "bad-table"
+operation = "create"
+input = '{"b":1,"override":[255,80]}'
+error = "invalid-offsets"
+
+[[cases]]
+id = "zero"
+operation = "may-contain"
+input = '{"b":1,"steps":[["may-contain",0]]}'
+expected = 'false'
+
+[[cases]]
+id = "wrong-run"
+operation = "may-contain"
+input = '{"b":1,"steps":[["try-insert",7],["may-contain","0x8000000000000007"]]}'
+expected = 'false'
+
+[[cases]]
+id = "collision"
+operation = "may-contain"
+input = '{"b":2,"steps":[["try-insert",7],["may-contain",263]]}'
+expected = 'true'
+note = "A deliberate false positive. The hashes differ by 256 but share p and t."
+
+[[cases]]
+id = "alternate"
+operation = "may-contain"
+input = '{"b":2,"steps":[["try-insert",7],["try-insert",263],["remove-known-present",263],["may-contain",7]]}'
+expected = 'true'
+
+[[cases]]
+id = "boundary"
+operation = "remove-known-present"
+input = '{"b":1,"steps":[["try-insert","0xffffffffffffffff",96],["remove-known-present","0xffffffffffffffff"]]}'
+expected = 'true'
+note = "A bucket 79 terminates at bit 127 before deletion. Tag 255 wraps the alternate to bucket 14."
+
+[[cases]]
+id = "local-full"
+operation = "try-insert"
+input = '{"b":2,"steps":[["try-insert",0,96],["try-insert",0]]}'
+expected = '"both-blocks-full"'
+note = "The other two blocks remain empty."
+
+[[cases]]
+id = "invalid-hash"
+operation = "try-insert"
+input = '{"b":1,"steps":[["try-insert",-1]]}'
+error = "invalid-hash"
+
+[[sources]]
+id = "paper"
+kind = "paper"
+title = "Vector Quotient Filters"
+locator = "https://users.cs.utah.edu/~pandey/courses/cs6968/spring23/papers/vqf.pdf"
+year = 2021
+note = "SIGMOD paper on the underlying VQF design. Performance estimates here are derived for this profile."
+
+[[sources]]
+id = "guide"
+kind = "other"
+title = "Vector Quotient Filters — Algorithm and implementation guide for C# 15 and .NET 11 Native AOT"
+locator = "Supplied document Vector-Quotient-Filters(1).md, sections 2–6 and 8"
+note = "Source of the reversible placement, block layout, known-occurrence contract and implementation guidance."

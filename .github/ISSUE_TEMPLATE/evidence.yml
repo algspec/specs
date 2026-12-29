@@ -1,0 +1,68 @@
+name: Report reuse, reproduction or measurements
+description: Supply a reuse report, independent reproduction or equivalent-workload measurements.
+title: "[evidence] "
+labels: ["type: evidence", "status: triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Do not include credentials, customer data, private source or anything you cannot publish.
+        Reproduction is optional and evidence-based; a report is assessed against the release checks and evidence rules.
+  - type: input
+    id: algorithm-id
+    attributes:
+      label: Algorithm ID
+      placeholder: sliding-argmax-deque
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Exact release version
+      placeholder: 1.0.1
+    validations:
+      required: true
+  - type: dropdown
+    id: contribution-action
+    attributes:
+      label: Contribution type
+      options:
+        - Independent reproduction
+        - Reuse report
+        - Measurements
+        - Review of an invariant or proof
+    validations:
+      required: true
+  - type: input
+    id: implementation-or-protocol
+    attributes:
+      label: Implementation revision or measurement protocol
+      description: For measurements include operation, workload, hardware, build, runs and date in the next field.
+    validations:
+      required: true
+  - type: textarea
+    id: checks-or-measurements
+    attributes:
+      label: Checks run, results or measurements
+      description: List every check ID and pass/fail for a reproduction. For measurements give units, statistic, samples, scope and limitations.
+    validations:
+      required: true
+  - type: textarea
+    id: report
+    attributes:
+      label: Report, failures and deviations
+      description: Explain independence, any untested claims, failures and public links. Do not claim another person’s work.
+    validations:
+      required: true
+  - type: input
+    id: public-name
+    attributes:
+      label: Public credit name (optional, with permission)
+  - type: dropdown
+    id: public-confirmation
+    attributes:
+      label: Public-content confirmation
+      options:
+        - I confirm this report contains no secrets, customer data or private source
+    validations:
+      required: true

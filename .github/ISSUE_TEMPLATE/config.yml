@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Contribution guide and local report builder
+    url: https://algspec.org/contribute/
+    about: Choose the right route, assemble a report locally and avoid posting secrets.
+  - name: Open editorial needs
+    url: https://algspec.org/needs/
+    about: See specific requests for reproduction, counterexamples, review and measurements.
+  - name: Report a website or deployment defect
+    url: https://github.com/algspec/website/issues/new/choose
+    about: Rendering, layout, accessibility, search or deployment issues belong in the website repository.

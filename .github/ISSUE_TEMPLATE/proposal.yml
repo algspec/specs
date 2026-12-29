@@ -1,0 +1,61 @@
+name: Propose an algorithm or full entry
+description: Propose scope for an algorithm, or announce a complete TOML submission for review.
+title: "[proposal] "
+labels: ["type: proposal", "status: triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Do not include credentials, customer data, private source or anything you cannot publish.
+        Proposals are reviewed for scope before full authoring. Bulk submissions without reviewable evidence are declined.
+  - type: dropdown
+    id: contribution-action
+    attributes:
+      label: Proposal type
+      options:
+        - New algorithm scope
+        - Full TOML entry ready for review
+        - Variant or major revision of an existing entry
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem and intended user
+      description: What problem does this solve and who has it?
+    validations:
+      required: true
+  - type: textarea
+    id: method
+    attributes:
+      label: Method and distinctive value
+      description: Summarize the method and what it offers beyond existing alternatives.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Existing alternatives and tradeoffs
+      description: Name related entries or methods and when each is preferable.
+    validations:
+      required: true
+  - type: textarea
+    id: provenance
+    attributes:
+      label: Source, derivation, license and independent checks
+      description: Citations, derivation, reuse terms and what you independently checked. Identify AI assistance and your own verification.
+    validations:
+      required: true
+  - type: input
+    id: toml-location
+    attributes:
+      label: Public TOML file or pull request link (if ready)
+      description: One self-identifying TOML file plus provenance and contribution terms.
+  - type: dropdown
+    id: public-confirmation
+    attributes:
+      label: Public-content confirmation
+      options:
+        - I confirm this report contains no secrets, customer data or private source
+    validations:
+      required: true

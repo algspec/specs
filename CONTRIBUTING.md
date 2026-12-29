@@ -1,0 +1,56 @@
+# Contributing to AlgSpec specifications
+
+You do not need frontend tools to contribute. Use the smallest route that matches what you know. The website’s [contribution page](https://algspec.org/contribute/) assembles a report locally and opens the matching issue form.
+
+## Routes by what you know
+
+| Action | Minimum information | Destination |
+|---|---|---|
+| Correct wording | Section, proposed wording, reason | Pull request or correction issue |
+| Report a counterexample | Exact release, input, expected behavior, observed behavior | Counterexample issue |
+| Report reuse | Release, language, outcome, optional public link | Evidence issue |
+| Supply measurements | Operation, workload, hardware, build, protocol, runs, date, values, limitations | Evidence issue |
+| Reproduce an entry | Implementation revision, independence, checks run, failures, report | Reproduction review evidence |
+| Propose an algorithm | Problem, method, alternatives, distinctive value, source or derivation | Proposal issue |
+| Submit a full entry | One TOML file plus provenance and contribution terms | Pull request |
+
+Unsure whether a defect comes from the TOML or the renderer? Open it in either repository. Maintainers will transfer or cross-link it and keep your original reproduction steps. Rendering, layout, accessibility and deployment defects belong in `algspec/website`.
+
+## Rules that are not negotiable
+
+1. **Never change a published release file.** Add a new `<id>-<version>.toml` and leave earlier bytes identical, including comments and whitespace.
+2. **A release identifies itself.** The filename is `<id>-<version>.toml`; `spec.canonical_url` is `https://algspec.org/specs/<id>-<version>.toml`; `spec.format_url` is `https://algspec.org/formats/1.1/`. A draft may omit `canonical_url` offline, but a catalog publication may not.
+3. **The catalog is separate.** Editorial selection and notices live in `catalog/<id>.json`, never inside a release TOML. Ask an editor to change recommendation or add a notice.
+4. **License and provenance.** New contributions use `CC0-1.0` unless an editor approves another eligible license. Confirm you have the right to submit the material; keep citations and third-party provenance visible. Apply the same accountability to AI-assisted entries and state what you independently checked.
+5. **Evidence is explicit.** Do not invent reviews, benchmarks, sources, status or a reproduced label. `reviewed` needs a passing independent editorial review; `reproduced` needs two passing reproduction records from distinct implementations covering every check, at least one independent.
+6. **No execution during validation.** The validator never fetches URLs, runs downloaded code or evaluates pseudocode. Treat external links as citations.
+
+## Adding a release
+
+1. Copy `templates/starter.toml` to `<id>-<version>.toml`. Use `templates/example.toml` and the [format 1.1 reference](https://algspec.org/formats/1.1/) for the complete sections. The starter is intentionally incomplete.
+2. Put it at `entries/<id>/<id>-<version>.toml`. Keep the header identity equal to the path and filename.
+3. Run the offline validator from the repository root:
+
+   ```bash
+   dotnet run --project validator -- validate .
+   ```
+
+   Findings report file, path, expected and actual values. TOML syntax diagnostics include a source location where available.
+4. Add or update the separate catalog record only if an editor has agreed. A newly added draft can remain undiscovered until an editor sets `preview_version`.
+5. Open a pull request. Validation checks run with read-only permissions and no deployment credentials. A preview artifact is never promoted to production merely because it passed review.
+
+## Authoring tips
+
+- One TOML file describes one reusable method or one closely coupled family. Keep incompatible guarantees in separate entries.
+- Make the contract and method self-contained. A cited paper cannot substitute for a missing essential step.
+- Every operation needs at least one check other than `review` or `benchmark` and one `[[performance]]` scenario. Each measured or published scenario requires observations; judgment scenarios forbid numeric observations. Analytical estimates must not be labeled measured.
+- Use fixture JSON strings for portable cases. Integer tokens outside ±9007199254740991 must be encoded as strings. Duplicate object keys are invalid.
+- Keep `pitfalls` specific. Record actual implementation mistakes and how to avoid them.
+
+## Reporting security or private material
+
+Never put credentials, customer data, private source or embargoed security details in a public issue, pull request, TOML file, catalog notice or report draft. Use the contact route published by the editors for private coordination when one is available.
+
+## Review and acknowledgement
+
+Maintainers acknowledge receipt, assign an owner and label by type and status. The target for a first response is five business days. Workflow labels are separate from specification status. Credit uses a public name only with permission; private correspondence is not published and contributor counts are not invented.

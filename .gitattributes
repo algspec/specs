@@ -1,0 +1,9 @@
+# Release bytes are immutable data: never normalise line endings or apply text conversion.
+*.toml -text
+# Documentation and configuration use LF.
+*.md text eol=lf
+*.json text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf
+*.cs text eol=lf
+*.csproj text eol=lf

@@ -1,0 +1,79 @@
+# AlgSpec specifications
+
+This repository owns the AlgSpec collection: release TOML files, editorial catalog records, the format standard, templates, tests and the standalone C# validator. The companion [`algspec/website`](https://github.com/algspec/website) repository owns presentation and deployment.
+
+A release is a specific immutable TOML file. An editorial recommendation is a separate catalog decision that can change without modifying that file. Reading and reuse need no GitHub account; contributing through issues or pull requests does.
+
+## Repository map
+
+| Path | Purpose |
+|---|---|
+| `entries/<id>/<id>-<version>.toml` | One file per release. The directory, filename and `[spec]` identity must agree. |
+| `catalog/<id>.json` | Editorial selection (`recommended_version` or null, optional `preview_version`) and dated notices. |
+| `formats/1.1/` | Algorithm Specification 1.1 standard and stable format reference source. |
+| `guides/` | Editor-maintained problem guides rendered by the website. |
+| `needs/open-tasks.json` | Genuine open editorial requests; the website rotates one on the homepage. |
+| `templates/` | Intentionally incomplete starter, complete example and authoring walkthrough. |
+| `validator/` | C# CLI: offline validation, inventory protection and snapshot export. |
+| `tests/` | xUnit tests pinning validation, catalog, route and inventory behaviour. |
+| `inventory/published-inventory.json` | Trusted byte/size/digest/public-path inventory for every published release. |
+| `.github/` | Validation workflow, website notification after trusted merges and issue forms. |
+
+## Offline use
+
+You need only a checkout and the .NET SDK version recorded by `global.json`:
+
+```bash
+git clone https://github.com/algspec/specs.git
+cd specs
+dotnet run --project validator -- validate .
+```
+
+The validator parses TOML, dispatches on `format = "1.1"`, checks the closed schema, references, evidence/status rules, fixtures and catalog eligibility. It never executes pseudocode, runs contributor code or fetches a URL. Every run is offline and deterministic.
+
+A contributor changing only wording can use the [website contribution guide](https://algspec.org/contribute/) or the issue forms without cloning the repository or installing frontend tools.
+
+## Local development and tests
+
+```bash
+dotnet test AlgSpec.slnx
+dotnet run --project validator -- validate .
+```
+
+To produce the typed website snapshot (normally done by the website build):
+
+```bash
+dotnet run --project validator -- validate . \
+  --snapshot ../website/build/snapshot \
+  --inventory inventory/published-inventory.json
+```
+
+The snapshot schema is versioned separately from the TOML format edition and the public catalog API version. The website rejects unknown snapshot schema versions.
+
+## Publishes release bytes, not edits
+
+- Published TOML bytes are immutable. Compare against `inventory/published-inventory.json` is mandatory for publication. Removing a release, changing its public path or changing one comment/whitespace byte under an existing ID and version fails.
+- To correct a published release, add a new version file and update `catalog/<id>.json` separately. Never edit the earlier file and never point `/specs/<id>-<version>.toml` to a successor.
+- `.gitattributes` marks TOML files as non-text so Git cannot normalise line endings. Do not run a formatter over `entries/`.
+- First-time inventory bootstrap is an explicit editor action, shown in the validator help; it is never automatic in publication.
+- Only `reviewed` or `reproduced` releases with no withdrawal notice are eligible for recommendation, and the catalog must explicitly select one. A draft cannot be recommended. A withdrawal notice overrides the embedded status for selection while preserving the embedded status for historical display.
+
+## Routes and catalog API
+
+The website publishes these routes under `https://algspec.org`:
+
+| Route | Contract |
+|---|---|
+| `/specs/<id>/` | Current HTML page: recommendation or explanation of its absence, plus history. |
+| `/specs/<id>/<version>/` | Exact release page with current notices, stable anchors and download links. |
+| `/specs/<id>-<version>.toml` | HTTP 200 original bytes; `Content-Type: application/toml`, attachment filename and immutable caching. |
+| `/specs/<id>.toml` | HTTP 302 to the recommended versioned file, or HTTP 404 with `no-store` when no recommendation exists. |
+| `/formats/1.1/` | Field reference for format 1.1. |
+| `/data/v1/catalog.json` | Machine catalog index (API v1; independent of format edition). |
+| `/data/v1/<id>/<version>.json` | Parsed release plus separate site metadata and `integerPointers`. |
+
+TOML integers are exported as decimal strings with JSON Pointer paths so signed 64-bit values survive JSON consumers. Fixture JSON strings stay unchanged in parsed release data; decoded copies are available as derived `cases.jsonl`. Always verify a digest against the original versioned TOML.
+
+## License
+
+Newly contributed specifications use `CC0-1.0` under the starter policy unless an editor approves another eligible license (`LICENSE`). Original validator and test code is MIT-licensed (`LICENSE-CODE`). Existing releases retain the license embedded in their TOML; third-party sources remain under their own terms.

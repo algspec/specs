@@ -1,0 +1,372 @@
+[spec]
+format = "1.1"
+format_url = "https://algspec.org/formats/1.1/"
+id = "binary-fuse-filter"
+version = "1.0.0"
+canonical_url = "https://algspec.org/specs/binary-fuse-filter-1.0.0.toml"
+title = "Binary fuse filter for static approximate membership"
+summary = "Build a compact immutable set filter by peeling a hypergraph spanning three or four consecutive segments. Answer a query by XORing one fingerprint cell per segment."
+status = "draft"
+language = "en"
+updated = "2026-12-28"
+authors = ["OpenAI ChatGPT"]
+license = "CC0-1.0"
+origin = """
+Based on Graf and Lemire (2022). This entry specifies a reproducible profile
+with explicit dimensions, a fixed mixer, ordered peeling and bounded retries.
+These choices define the fixtures and do not imply compatibility with library formats.
+"""
+
+[classification]
+kind = "data-structure"
+domains = ["databases", "information-retrieval"]
+tasks = ["approximate-membership", "candidate-filtering"]
+techniques = ["hashing", "hypergraph-peeling", "spatial-coupling", "xor"]
+inputs = ["set", "unsigned-integer"]
+access = ["in-memory", "random-access"]
+properties = ["randomized", "approximate", "offline", "immutable"]
+execution = ["serial"]
+aliases = ["Binary fuse filters", "3-wise binary fuse filter", "4-wise binary fuse filter"]
+tags = ["static-set", "fingerprints"]
+resources = ["memory", "latency", "bandwidth"]
+
+[assessment]
+applications = [
+  "Reject absent keys before fetching immutable database runs from storage.",
+  "Skip sealed conversation segments that lack a required trigram. Verify survivors against the original text."
+]
+avoid = [
+  "For individual insertions and deletions use a mutable filter or maintain a separate delta until rebuilding.",
+  "For exact answers retain the original set. To enumerate matching records use a posting list or another candidate source."
+]
+strengths = ["The published array needs no keys or pointers.", "Every nonempty query has a fixed number of independent cell addresses."]
+drawbacks = ["Construction needs temporary arrays and can require several attempts.", "Changing one key may require rebuilding the entire filter."]
+implementation = "moderate"
+difficulty_reason = "The builder must preserve residual edge counts, ignore stale queue entries and assign cells in reverse order."
+failure_modes = ["Publishing a partial peel can produce false negatives.", "A different query seed or key encoding invalidates membership.", "Duplicate edges can prevent peeling even when their equations agree."]
+supersession = "unknown"
+selection_advice = "Start with three probes. Try four if the smallest reliably buildable array saves enough memory to offset one additional load. Compare at the same fingerprint width and retry budget."
+
+[[relations]]
+kind = "variant-of"
+target = "Xor filter"
+reason = "Each key chooses a sliding window of consecutive segments instead of using the same global partitions for every key. Boundary segments receive fewer edges, which helps peeling start."
+sources = ["graf-lemire"]
+
+[[relations]]
+kind = "alternative"
+target = "Vector quotient filter"
+reason = "A vector quotient filter supports updates. A binary fuse filter avoids mutable bucket metadata when the set can be sealed."
+
+[contract]
+inputs = """
+Build takes a finite sequence of unsigned 64-bit keys, arity r, cell width w
+in bits, segment length L in cells, total segment count S and attempt budget A.
+Queries take a successfully published filter and one unsigned 64-bit key.
+Equality is exact integer equality. Callers mapping larger keys into this
+domain must use a stable encoding and account separately for collisions.
+"""
+outputs = "Build returns an empty marker or (r,w,L,S,successful seed,F). May-contain returns a Boolean. With the same seed stream, the resulting logical array is independent of input order."
+preconditions = ["Provide a finite, stable input and a seed source. Query only intact completed filters."]
+postconditions = ["Inputs remain unchanged. Duplicate keys have set semantics.", "All members probe true after success. Probes leave the filter unchanged.", "Publish no partial result on failure."]
+errors = [
+  "In order reject invalid parameters with invalid-configuration, invalid keys with invalid-key and more distinct keys than cells with insufficient-capacity.",
+  "Report resource-limit if size arithmetic, storage or counters cannot be represented safely. Report seed-unavailable if the seed source fails.",
+  "Return construction-failed after A incomplete peels. Never treat this result as an empty filter."
+]
+edge_cases = ["Empty input yields a marker that always probes false and consumes no seed.", "Zero is a valid key, accumulator and fingerprint. A zero accumulator alone does not indicate an empty cell.", "A residual core causes a retry even if its linear equations have a solution."]
+freedom = ["Choose exact deduplication, memory layout and equivalent vector operations. Preserve queue order, seed use and logical results."]
+randomness = "Draw an independent uniform unsigned 64-bit seed per attempted build. Replay tests inject an ordered seed stream. Queries consume no randomness. The fixed mixer is a heuristic approximation to independent hashing."
+accuracy = """
+For a nonempty successful filter, if a nonmember's fingerprint is uniform
+and independent of its positions and the built array, exactly one of 2^w
+values matches. The predicted false-positive probability is 2^(-w).
+This model is approximate for the specified mixer. Repeating a fixed query
+on a fixed filter repeats the same result. No adversarial bound is claimed.
+Member correctness follows algebraically without a randomness assumption.
+"""
+
+[[parameters]]
+id = "arity"
+type = "integer"
+meaning = "r consecutive segments touched per key."
+min = 3
+max = 4
+default = 3
+
+[[parameters]]
+id = "width"
+type = "integer"
+meaning = "w bits per cell and fingerprint."
+min = 1
+max = 32
+default = 8
+guidance = "For target probability e in (0,1), choose ceil(log2(1/e)) if supported. Byte-aligned widths simplify loads."
+
+[[parameters]]
+id = "length"
+type = "integer"
+meaning = "L cells per segment. Must be a power of two."
+min = 1
+guidance = "For a million keys, try L = 8192 and S = 144 as a starting point. Measure retry frequency on representative inputs."
+
+[[parameters]]
+id = "segments"
+type = "integer"
+meaning = "S total segments including the final r-1 segments. Require S >= r and L*S <= 2^63-1."
+min = 3
+guidance = "For n unique keys and trial cells per key c, set S = max(r,ceil(c*n/L)). Increase S after repeated failures. Very small L limits possible distinct edges. Increase L if identical edges recur."
+
+[[parameters]]
+id = "attempts"
+type = "integer"
+meaning = "A total attempts including the first build."
+min = 1
+default = 32
+
+[method]
+state = """
+A nonempty published filter stores configuration, seed and m = L*S cells of
+w bits indexed from zero. Construction uses a distinct key list K, per-cell
+degrees D and XOR accumulators X, a FIFO queue Q and a stack P of (key,pivot).
+Each key defines a hyperedge and one XOR equation over its r cells.
+"""
+steps = """
+1. Validate the parameters and keys. Deduplicate exactly into K. Set n = |K|.
+Reject n > m. Return the empty marker for n = 0.
+
+2. Define U = 2^64. XOR is bitwise and >> is unsigned right shift.
+mix(z) uses these assignments on an unsigned 64-bit input:
+    z = ((z XOR (z >> 30)) * 0xbf58476d1ce4e5b9) mod U
+    z = ((z XOR (z >> 27)) * 0x94d049bb133111eb) mod U
+    return z XOR (z >> 31)
+For a key x and seed s set h = mix(x XOR s). For i = 0 through r+1 set
+    a[i] = mix((h + i * 0x9e3779b97f4a7c15) mod U)
+b = floor(a[0] * (S-r+1) / U) using the full product
+For j = 0 through r-1 use v[j] = (b+j)*L + (a[j+1] mod L).
+The target fingerprint is f = a[r+1] mod 2^w.
+
+3. For each attempt draw s, clear Q and P, and zero D and X.
+For each x in K, for each of its positions v, increment D[v] and XOR x
+into X[v]. Enqueue all cells with D = 1 in increasing index order.
+
+4. While Q has entries, pop its front v. Skip if D[v] != 1.
+Otherwise x = X[v] is the sole incident key. Push (x,v) onto P.
+For each position u of x in increasing segment order, decrement D[u],
+XOR x out of X[u], then enqueue u if its new degree is one.
+When Q empties, if |P| < n discard this attempt. Retry from step 3 if
+budget remains, otherwise return construction-failed.
+
+5. On a complete peel initialize F to all zero cells. Pop (x,v) from P
+until empty. Set F[v] to f(x) XOR all F[u] at the other positions of x.
+Publish the resulting array and its successful seed and configuration.
+
+6. To query, validate the key and return false for the empty marker.
+Otherwise compute the same positions and fingerprint using the stored seed.
+Return whether the XOR of all r addressed cells equals the fingerprint.
+"""
+correctness = """
+Each edge contributes once to each of r distinct segments. Removing it
+cancels exactly its contributions to D and X. A degree-one cell therefore
+recovers a unique remaining key even when that key is zero. Removing it
+leaves the pivot at degree zero, so no later peeled edge uses that pivot.
+In reverse order the pivot can thus satisfy its equation without changing
+any equation already satisfied. After a complete peel every member equation
+holds. A vertex enters the queue at most once because degrees only decrease
+during peeling. The queue, stack and attempt budget are finite.
+"""
+pitfalls = [
+  "Use a full-width product to choose b. Wrapping this product before division collapses the start range.",
+  "Process stale queue entries only after rechecking the degree. Multiple singleton cells may refer to the same key.",
+  "Clear all temporary state between attempts. Persist the successful seed even if the first seed failed.",
+  "Subtract r-1 from S when counting legal starts. The last legal start is S-r."
+]
+optimizations = [
+  "Group edges by first segment before accumulating degrees to improve write locality. This adds temporary storage but leaves the initial queue unchanged.",
+  "Compute all addresses before loading cells to expose independent reads. Batch probes when throughput matters more than single-query latency.",
+  "Reuse the two per-cell work arrays across attempts. Release them before allocating F once a complete stack exists."
+]
+implementation_notes = ["Use unchecked unsigned wraparound only for the mixer and its input sequence. Check array sizes separately. In C# a UInt128 product gives the high half for start selection."]
+example = """
+For keys 0 and 13 with r=3, w=8, L=2 and S=3, seed 0 gives identical
+position triples. All occupied degrees are two. Seed 1 separates the edges
+and yields F = [44,218,0,0,0,0]. Retain seed 1 for all queries.
+"""
+
+[[invariants]]
+id = "residual"
+statement = "D[v] counts unpeeled incident keys and X[v] is their XOR."
+when = "After accumulation and after each complete edge removal."
+
+[[invariants]]
+id = "pivot"
+statement = "Each stacked pivot belongs to its key and occurs in no edge peeled later."
+when = "After each peel."
+
+[[invariants]]
+id = "equations"
+statement = "Every assigned key has cell XOR equal to its fingerprint. At publication this covers all distinct input keys."
+when = "After each reverse assignment and throughout the published lifetime."
+
+[[operations]]
+id = "build"
+behavior = "Construct a complete immutable filter using steps 1 through 5 or report failure."
+invariants = ["residual", "pivot", "equations"]
+
+[[operations]]
+id = "may-contain"
+behavior = "Apply step 6 to test one proposed key."
+invariants = ["equations"]
+
+[complexity]
+symbols = ["N = input length", "n = distinct key count", "m = L*S cells", "r = arity", "w = fingerprint bits", "A = attempt limit", "p = per-attempt success probability"]
+model = "Word RAM with fixed-width mixing, wide multiply and constant-time cell operations. Baseline deduplication uses eight stable byte radix passes on 64-bit keys."
+space = "O(N+m+n+1) peak words including radix scratch and construction arrays, excluding caller input. A packed nonempty result uses m*w bits plus O(1) words. Empty result uses O(1) words."
+reason = "Each attempt scans m cells, adds and removes at most rn incidences each way and queues at most m cells. A complete stack takes rn cell visits to solve. A probe generates r+2 mixed words after h and reads r cells."
+
+[[costs]]
+operation = "build"
+worst = "O(N+1+A*(m+r*n))"
+typical = "One or a few passes when dimensions give high peel success. Dense cores can consume the entire budget."
+expected = "For independent attempts with p > 0 the expected number attempted on nonempty valid input is (1-(1-p)^A)/p. For p = 0 it is A."
+
+[[costs]]
+operation = "may-contain"
+worst = "O(r) = O(1)"
+typical = "Exactly r cell reads for any valid nonempty probe, regardless of membership."
+auxiliary = "O(1) words."
+
+[[performance]]
+id = "batch-build"
+operation = "build"
+basis = "analytical"
+workload = "One million distinct 64-bit keys, r=3, L=8192, S=144, w=8, A=32. Model one successful pass."
+environment = "One CPU thread in DRAM. Retain 8-byte keys, 4-byte degrees, 8-byte XORs, 4-byte queue indices, 16-byte stack records and byte cells simultaneously. Release radix scratch first."
+expectation = "Budget about 44 MB during construction for a 1.18 MB result. Random degree updates can dominate once the working set exceeds cache."
+bottlenecks = ["Scattered read-modify-write traffic and repeated table initialization on retries."]
+sensitivity = "A failed attempt repeats most graph work. Increasing S costs memory but can reduce retries. Four positions add a third more incidence visits per full pass."
+comparison = "A conventional Bloom filter can stream inserts directly into its final bit array, avoiding the peel queue and stack."
+evidence = "m = 1179648. Reserved bytes = 24*1000000 + (4+8+4+1)*1179648 = 44054016. A complete peel adds and removes three million incidences each way."
+limitations = "Excludes input ownership, array headers, allocator overhead and timing. The dimensions do not guarantee first-pass success."
+
+[[performance]]
+id = "sealed-index"
+operation = "may-contain"
+basis = "analytical"
+workload = "One million distinct absent probes against the successful batch-build filter, uniformly distributed under the independent fingerprint model."
+environment = "Single thread, 64-byte cache lines, byte cells and hot configuration. The array fits in a shared last-level cache."
+expectation = "Three cell loads per probe and about 3906 unnecessary exact checks per million negatives. At 16 bits the same geometry predicts about 15 checks and doubles cell storage."
+bottlenecks = ["Mixer arithmetic for hot data, cache misses for cold arrays and exact verification of positives."]
+sensitivity = "The three segments occupy 24 KiB together. Random access across many filters can turn three cache hits into three DRAM reads."
+comparison = "At identical dimensions four-way probing reads four cells at the same predicted error rate. Space savings require successfully reducing the cell count."
+evidence = "1179648 bytes gives 9.437184 bits per key. Divide 1000000 by 256 or 65536 for the respective expected false-positive counts."
+limitations = "A distributional estimate. Repeated queries, biased hashing and upstream key collisions can change observed results."
+
+[[observations]]
+scenario = "batch-build"
+metric = "memory"
+unit = "bytes"
+statistic = "capacity"
+value = 44054016
+scope = "Simultaneously reserved array payloads in the specified build layout."
+
+[[observations]]
+scenario = "sealed-index"
+metric = "error-rate"
+unit = "fraction"
+statistic = "mean"
+value = 0.00390625
+scope = "Probability per independent absent query at width 8 under the stated model."
+
+[[checks]]
+id = "fixtures"
+operations = ["build", "may-contain"]
+kind = "example"
+cases = ["empty", "dimensions", "overfull", "core", "retry", "duplicates", "four", "hit", "miss", "false-positive"]
+procedure = "Use r=3,w=8,L=4,S=4 unless overridden in the JSON object. Use seeds=[0] unless supplied. A is the stream length. For build compare the successful seed and cells or the error. For queries build first and probe x."
+acceptance = "Match every result exactly, including the deliberate false positive. No failed build publishes a filter."
+
+[[checks]]
+id = "distribution"
+operations = ["build", "may-contain"]
+kind = "statistical"
+seed = 42
+procedure = "For each r in 3 and 4 build keys 0 through 8191 with L=256,S=48,w=8,A=1 and direct seed 42. Probe all members, then count positives for 8192 through 108191 inclusive."
+acceptance = "Both builds succeed with zero false negatives. Require 290 through 491 positives per 100000 absent probes, roughly five binomial standard deviations around 390.625. This fixed regression does not prove independence."
+
+[[checks]]
+id = "peel-model"
+operations = ["build", "may-contain"]
+kind = "differential"
+procedure = "Enumerate every subset of keys 0 through 7 for r in {3,4}, L=2, S=r+1, w=8 and seeds [0,1]. Use explicit incident-key sets in place of D and X with the same FIFO order. Compare with the accumulator builder, then probe keys 0 through 15 after each successful build."
+acceptance = "Identical status, successful seed, cells and query results. All members must probe true."
+invariants = ["residual", "pivot", "equations"]
+
+[[cases]]
+id = "empty"
+operation = "may-contain"
+input = '{"keys":[],"x":0}'
+expected = 'false'
+
+[[cases]]
+id = "dimensions"
+operation = "build"
+input = '{"keys":[1],"L":3}'
+error = "invalid-configuration"
+
+[[cases]]
+id = "overfull"
+operation = "build"
+input = '{"keys":[0,1,2,3],"L":1,"S":3}'
+error = "insufficient-capacity"
+
+[[cases]]
+id = "core"
+operation = "build"
+input = '{"keys":[0,13],"L":2,"S":3}'
+error = "construction-failed"
+
+[[cases]]
+id = "retry"
+operation = "build"
+input = '{"keys":[0,13],"L":2,"S":3,"seeds":[0,1]}'
+expected = '{"seed":1,"cells":[44,218,0,0,0,0]}'
+
+[[cases]]
+id = "duplicates"
+operation = "build"
+input = '{"keys":[3,2,1,0,0,3]}'
+expected = '{"seed":0,"cells":[0,0,0,236,0,74,234,44,0,0,0,0,0,0,0,0]}'
+
+[[cases]]
+id = "four"
+operation = "build"
+input = '{"keys":[0,1,2,3],"r":4,"S":5}'
+expected = '{"seed":0,"cells":[0,0,0,155,0,88,46,187,0,0,0,0,0,0,0,0,0,0,0,0]}'
+
+[[cases]]
+id = "hit"
+operation = "may-contain"
+input = '{"keys":[0,1,2,3],"x":0}'
+expected = 'true'
+
+[[cases]]
+id = "miss"
+operation = "may-contain"
+input = '{"keys":[0,1,2,3],"x":4}'
+expected = 'false'
+
+[[cases]]
+id = "false-positive"
+operation = "may-contain"
+input = '{"keys":[0,1,2,3],"x":105}'
+expected = 'true'
+
+[[sources]]
+id = "graf-lemire"
+kind = "paper"
+title = "Binary Fuse Filters: Fast and Smaller Than Xor Filters"
+authors = ["Thomas Mueller Graf", "Daniel Lemire"]
+year = 2022
+locator = "https://doi.org/10.1145/3510449"
+note = "Open manuscript at https://arxiv.org/abs/2201.01174. Source for the segmented construction and arity tradeoff. Numerical scenarios here derive from this entry's layout."

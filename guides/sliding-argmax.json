@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "slug": "sliding-argmax",
+  "title": "Find the earliest maximum in every moving window",
+  "summary": "A monotonic deque keeps candidates in index and value order so each item enters and leaves once. The strict comparison is the subtle part.",
+  "sections": [
+    {
+      "heading": "The tie that breaks naive implementations",
+      "body": "For [5,5,1] with window width 2 the earliest maxima are indices [0,1]. Removing an equal value from the back when the second 5 arrives leaves only the later index and yields [1,1]. Keep equal values and let the window expire the earlier one."
+    },
+    {
+      "heading": "When to use it",
+      "body": "Use this when windows arrive in order and overlap heavily. A direct scan is simpler for one window; a range index is better for arbitrary query intervals over a fixed array."
+    }
+  ],
+  "entryIds": ["sliding-argmax-deque"]
+}

@@ -1,0 +1,63 @@
+name: Report a counterexample
+description: Report an input where a specified release disagrees with its contract.
+title: "[counterexample] "
+labels: ["type: counterexample", "status: triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Do not include credentials, customer data, private source or anything you cannot publish.
+        Include the exact release version; a correction ships under a new version while your tested file remains available.
+  - type: input
+    id: algorithm-id
+    attributes:
+      label: Algorithm ID
+      placeholder: sliding-argmax-deque
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Exact release version
+      placeholder: 1.0.1
+    validations:
+      required: true
+  - type: input
+    id: case-or-scenario
+    attributes:
+      label: Existing case or scenario ID (if any)
+      placeholder: tie or sensor
+  - type: input
+    id: section
+    attributes:
+      label: Contract section or anchor
+      placeholder: contract, method or #operation-scan
+  - type: textarea
+    id: input
+    attributes:
+      label: Minimal input
+      description: Include JSON, seed, parameters and operation.
+    validations:
+      required: true
+  - type: textarea
+    id: expected-observed
+    attributes:
+      label: Expected and observed behavior
+      description: State what the contract requires and what your implementation or reading produced.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Reproduction steps and implementation revision
+      description: Commands, language, code revision and anything needed to reproduce. Keep it public and minimal.
+    validations:
+      required: true
+  - type: dropdown
+    id: public-confirmation
+    attributes:
+      label: Public-content confirmation
+      options:
+        - I confirm this report contains no secrets, customer data or private source
+    validations:
+      required: true
