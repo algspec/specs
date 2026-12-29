@@ -27,18 +27,28 @@ jobs:
           path: website
           persist-credentials: false
 
-      - name: Set up .NET from global.json
-        uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
+      - name: Set up Node
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
-          global-json-file: specs/global.json
+          node-version-file: specs/.node-version
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@f40ffcd9367d9f12939873eb1018b921a783ffaa # v4
+        with:
+          version: 12.29.0
+          run_install: false
+
+      - name: Install locked dependencies
+        working-directory: specs
+        run: pnpm install --frozen-lockfile
 
       - name: Run validator tests
         working-directory: specs
-        run: dotnet test AlgSpec.slnx --configuration Release
+        run: pnpm test
 
       - name: Validate against the trusted published inventory
         working-directory: specs
-        run: dotnet run --project validator --configuration Release -- validate . --inventory ../website/inventory/published-releases.json
+        run: node validator/cli.js validate . --inventory ../website/inventory/published-releases.json
 
   preview:
     name: Build local pull request preview with approved website main
@@ -70,10 +80,9 @@ jobs:
           version: 12.29.0
           run_install: false
 
-      - name: Set up .NET from specs global.json
-        uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
-        with:
-          global-json-file: specs/global.json
+      - name: Install locked specs dependencies
+        working-directory: specs
+        run: pnpm install --frozen-lockfile
 
       - name: Install locked website dependencies
         working-directory: website

@@ -7,10 +7,10 @@
 1. Choose the permanent algorithm ID and intended release version once. The release filename is `<id>-<version>.toml`, and `spec.canonical_url` is `https://algspec.org/specs/<id>-<version>.toml`.
 2. Copy `starter.toml` to `<id>-<version>.toml`. Keep the header fields identical to the filename.
 3. Fill every required field. The validator is offline: it never executes the method or fetches a URL.
-4. Run the validator from a specs checkout:
+4. Run the validator from a specs checkout (after `pnpm install --frozen-lockfile`):
 
    ```bash
-   dotnet run --project validator -- validate .
+   node validator/cli.js validate .
    ```
 
    Findings include file, line, field path, expected and actual values where available.

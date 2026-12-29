@@ -1,9 +1,5 @@
-# .NET build outputs
-bin/
-obj/
-TestResults/
-*.user
+# Node dependencies and test artifacts
+node_modules/
+coverage/
 # local tooling
-.vs/
-.idea/
 .DS_Store

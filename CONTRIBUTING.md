@@ -29,10 +29,10 @@ Unsure whether a defect comes from the TOML or the renderer? Open it in either r
 
 1. Copy `templates/starter.toml` to `<id>-<version>.toml`. Use `templates/example.toml` and the [format 1.1 reference](https://algspec.org/formats/1.1/) for the complete sections. The starter is intentionally incomplete.
 2. Put it at `entries/<id>/<id>-<version>.toml`. Keep the header identity equal to the path and filename.
-3. Run the offline validator from the repository root:
+3. Run the offline validator from the repository root (after `pnpm install --frozen-lockfile`):
 
    ```bash
-   dotnet run --project validator -- validate .
+   node validator/cli.js validate .
    ```
 
    Findings report file, path, expected and actual values. TOML syntax diagnostics include a source location where available.

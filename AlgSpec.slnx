@@ -1,8 +1,0 @@
-<Solution>
-  <Folder Name="/tests/">
-    <Project Path="tests/AlgSpec.Validator.Tests.csproj" />
-  </Folder>
-  <Folder Name="/validator/">
-    <Project Path="validator/AlgSpec.Validator.csproj" />
-  </Folder>
-</Solution>

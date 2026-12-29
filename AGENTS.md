@@ -1,14 +1,14 @@
 # AlgSpec specs — agent guide
 
 - Read `README.md` for repository layout, routes and authoring flow. This repository is the only source of truth for release TOML, editorial catalog records, the format standard, templates and the validator.
-- Toolchain: the .NET SDK selected by `global.json`. A content contributor needs only this checkout and .NET; no Node install is required to validate.
+- Toolchain: Node `26.7.0` (`.node-version`) and pnpm `12.29.0` (`packageManager`). Install locked dependencies with `pnpm install --frozen-lockfile`; a content contributor needs this checkout, Node and pnpm.
 
 ## Commands
 
-- Offline validation: `dotnet run --project validator -- validate .`
-- Tests (xUnit): `dotnet test AlgSpec.slnx`
-- Validate against the trusted published inventory in the sibling website repo: `dotnet run --project validator -- validate . --inventory ../website/inventory/published-releases.json`
-- Full website snapshot (normally run by the website build): `dotnet run --project validator -- validate . --snapshot ../website/build/snapshot --inventory ../website/inventory/published-releases.json`
+- Offline validation: `node validator/cli.js validate .`
+- Tests (node:test): `pnpm test`
+- Validate against the trusted published inventory in the sibling website repo: `node validator/cli.js validate . --inventory ../website/inventory/published-releases.json`
+- Full website snapshot (normally run by the website build): `node validator/cli.js validate . --snapshot ../website/build/snapshot --inventory ../website/inventory/published-releases.json`
 
 ## Invariants an agent will break
 
@@ -19,4 +19,4 @@
 - `*.toml` is marked `-text` in `.gitattributes`; never run a formatter over `entries/`.
 - The validator is offline and deterministic: it never evaluates pseudocode, fetches URLs or executes contributor code. Do not add network or execution behavior to validation.
 - Keep the TOML format edition, snapshot schema and public catalog API independently versioned. The website consumes snapshot output and rejects unknown schema versions.
-- Generated build outputs (`validator/bin`, `validator/obj`, `tests/bin`, `tests/obj`, `TestResults/`) are never hand-edited.
+- Generated dependency and coverage outputs (`node_modules/`, `coverage/`) are never hand-edited.

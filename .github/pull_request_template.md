@@ -7,8 +7,8 @@
 
 ## Checks
 
-- [ ] `dotnet test AlgSpec.slnx`
-- [ ] `dotnet run --project validator -- validate .`
+- [ ] `pnpm test`
+- [ ] `node validator/cli.js validate .`
 - [ ] I confirmed I may submit this material and kept third-party provenance visible.
 - [ ] AI assistance (if any) and the checks I independently performed are described below.
 - [ ] No credentials, customer data or private source are included.

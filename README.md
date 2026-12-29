@@ -1,6 +1,6 @@
 # AlgSpec specifications
 
-This repository owns the AlgSpec collection: release TOML files, editorial catalog records, the format standard, templates, tests and the standalone C# validator. The companion [`algspec/website`](https://github.com/algspec/website) repository owns presentation and deployment.
+This repository owns the AlgSpec collection: release TOML files, editorial catalog records, the format standard, templates, tests and the standalone Node.js validator. The companion [`algspec/website`](https://github.com/algspec/website) repository owns presentation and deployment.
 
 A release is a specific immutable TOML file. An editorial recommendation is a separate catalog decision that can change without modifying that file. Reading and reuse need no GitHub account; contributing through issues or pull requests does.
 
@@ -14,18 +14,19 @@ A release is a specific immutable TOML file. An editorial recommendation is a se
 | `guides/` | Editor-maintained problem guides rendered by the website. |
 | `needs/open-tasks.json` | Genuine open editorial requests; the website rotates one on the homepage. |
 | `templates/` | Intentionally incomplete starter, complete example and authoring walkthrough. |
-| `validator/` | C# CLI: offline validation, inventory protection and snapshot export. |
-| `tests/` | xUnit tests pinning validation, catalog, route and inventory behaviour. |
+| `validator/` | Node.js CLI: offline validation, inventory protection and snapshot export. |
+| `tests/` | Node test runner tests pinning validation, catalog, route and inventory behaviour. |
 | `.github/` | Validation workflow, website notification after trusted merges and issue forms. |
 
 ## Offline use
 
-You need only a checkout and the .NET SDK version recorded by `global.json`:
+You need a checkout, Node.js at the version recorded by `.node-version`, and pnpm:
 
 ```bash
 git clone https://github.com/algspec/specs.git
 cd specs
-dotnet run --project validator -- validate .
+pnpm install --frozen-lockfile
+node validator/cli.js validate .
 ```
 
 The validator parses TOML, dispatches on `format = "1.1"`, checks the closed schema, references, evidence/status rules, fixtures and catalog eligibility. It never executes pseudocode, runs contributor code or fetches a URL. Every run is offline and deterministic.
@@ -35,14 +36,14 @@ A contributor changing only wording can use the [website contribution guide](htt
 ## Local development and tests
 
 ```bash
-dotnet test AlgSpec.slnx
-dotnet run --project validator -- validate .
+pnpm test
+node validator/cli.js validate .
 ```
 
 To produce the typed website snapshot (normally done by the website build):
 
 ```bash
-dotnet run --project validator -- validate . \
+node validator/cli.js validate . \
   --snapshot ../website/build/snapshot \
   --inventory ../website/inventory/published-releases.json
 ```
