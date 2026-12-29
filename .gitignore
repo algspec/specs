@@ -1,5 +1,24 @@
-# Node dependencies and test artifacts
+# dependencies
 node_modules/
+
+# test and coverage output
 coverage/
-# local tooling
+test-results/
+
+# build output
+bin/
+obj/
+
+# local caches
+.pnpm-store/
+
+# environment
+.env
+.env.*
+!.env.example
+
+# OS / editor
 .DS_Store
+Thumbs.db
+.idea/
+.vscode/
