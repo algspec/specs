@@ -17,5 +17,5 @@
       "body": "Start with the decision summary of each linked draft. These entries are drafts with no independent review or recommendation yet; they are useful for comparison and testing, not certification."
     }
   ],
-  "entryIds": ["split-block-bloom-filter", "vector-quotient-filter", "binary-fuse-filter", "standard-ribbon-filter"]
+  "entryIds": ["split-block-bloom-filter", "vector-quotient-filter", "binary-fuse-filter", "standard-ribbon-filter", "bloom-filter"]
 }
