@@ -7,15 +7,15 @@
 1. Choose the permanent algorithm ID and intended release version once. The release filename is `<id>-<version>.toml`, and `spec.canonical_url` is `https://algspec.org/specs/<id>-<version>.toml`.
 2. Copy `starter.toml` to `<id>-<version>.toml`. Keep the header fields identical to the filename.
 3. Fill every required field. The validator is offline: it never executes the method or fetches a URL.
-4. Run the validator from a specs checkout (after `pnpm install --frozen-lockfile`):
+4. The validator scans `entries/` only. To check a draft locally, temporarily place a copy at `entries/<id>/<id>-<version>.toml`, run the validator from a specs checkout (after `pnpm install --frozen-lockfile`), then remove the temporary copy:
 
    ```bash
    node validator/cli.js validate .
    ```
 
    Findings include file, line, field path, expected and actual values where available.
-5. Put the finished file at `entries/<id>/<id>-<version>.toml`. For a new revision, add a new file and leave earlier releases byte-identical. An editor updates `catalog/<id>.json` separately.
-6. Submit a pull request. Automated checks run the complete validator. A passing draft is not a license or evidence review; editorial review is separate.
+5. Put the finished draft at `contrib/<id>-<version>.toml` for editorial processing. For a new revision, use a new version filename and leave earlier releases byte-identical. An editor promotes accepted drafts to `entries/<id>/<id>-<version>.toml` and updates `catalog/<id>.json` separately.
+6. Submit a pull request. Automated checks validate the canonical collection under `entries/`. A passing draft is not a license or evidence review; editorial review is separate.
 
 ## License and review
 

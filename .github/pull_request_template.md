@@ -1,6 +1,6 @@
 ## What changed
 
-- [ ] New release file `entries/<id>/<id>-<version>.toml` (earlier releases untouched)
+- [ ] New or updated draft staged at `contrib/<id>-<version>.toml` (published release bytes untouched)
 - [ ] Catalog record or notice change only (no release bytes edited)
 - [ ] Validator, test, format or guide change
 - [ ] Website notification or workflow change

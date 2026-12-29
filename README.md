@@ -8,6 +8,7 @@ A release is a specific immutable TOML file. An editorial recommendation is a se
 
 | Path | Purpose |
 |---|---|
+| `contrib/<id>-<version>.toml` | Staging area for new and updated TOML drafts before editorial processing. Not validated or published. |
 | `entries/<id>/<id>-<version>.toml` | One file per release. The directory, filename and `[spec]` identity must agree. |
 | `catalog/<id>.json` | Editorial selection (`recommended_version` or null, optional `preview_version`) and dated notices. |
 | `formats/1.1/` | Algorithm Specification 1.1 standard and stable format reference source. |
@@ -29,7 +30,7 @@ pnpm install --frozen-lockfile
 node validator/cli.js validate .
 ```
 
-The validator parses TOML, dispatches on `format = "1.1"`, checks the closed schema, references, evidence/status rules, fixtures and catalog eligibility. It never executes pseudocode, runs contributor code or fetches a URL. Every run is offline and deterministic.
+The validator scans `entries/` only; `contrib/` is a staging area and is not validated or published. It parses TOML, dispatches on `format = "1.1"`, checks the closed schema, references, evidence/status rules, fixtures and catalog eligibility. It never executes pseudocode, runs contributor code or fetches a URL. Every run is offline and deterministic.
 
 A contributor changing only wording can use the [website contribution guide](https://algspec.org/contribute/) or the issue forms without cloning the repository or installing frontend tools.
 
@@ -52,6 +53,7 @@ The snapshot schema is versioned separately from the TOML format edition and the
 
 ## Publishes release bytes, not edits
 
+- New and updated TOML files are staged under `contrib/` first. Editors review a draft and move accepted files to `entries/<id>/<id>-<version>.toml`; only `entries/` is validated, exported and published.
 - Published TOML bytes are immutable. The website production build compares against the trusted `inventory/published-releases.json` in `algspec/website`. Removing a release, changing its public path or changing one comment/whitespace byte under an existing ID and version fails.
 - To correct a published release, add a new version file and update `catalog/<id>.json` separately. Never edit the earlier file and never point `/specs/<id>-<version>.toml` to a successor.
 - `.gitattributes` marks TOML files as non-text so Git cannot normalise line endings. Do not run a formatter over `entries/`.

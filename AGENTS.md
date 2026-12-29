@@ -12,6 +12,7 @@
 
 ## Invariants an agent will break
 
+- `contrib/` is a staging area for new and updated TOML drafts, not part of the published collection. Only `entries/` is validated, exported and published; editors promote accepted `contrib/<id>-<version>.toml` files to `entries/<id>/<id>-<version>.toml`.
 - Never modify bytes of a published file under `entries/<id>/<id>-<version>.toml`, including comments or whitespace. Add a new version file; inventory comparison rejects changed bytes. `entries/` must match `id`, filename and directory exactly.
 - The trusted published-byte inventory lives in the protected website repository at `website/inventory/published-releases.json`, not in this change set. A specs pull request cannot whitelist changed bytes; new releases are allowed additions until the website inventory is updated after verified deployment.
 - Catalog decisions and notices live only in `catalog/<id>.json`. Status in TOML is embedded; effective status comes from a withdrawal notice.
