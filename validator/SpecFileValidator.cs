@@ -114,6 +114,9 @@ public static class SpecFileValidator
 
         var identity = ValidateSpec(root, relative, fileName, findings, forPublication);
         if (identity is null) return null;
+        var directoryName = Path.GetFileName(Path.GetDirectoryName(fullPath) ?? "");
+        if (forPublication && !string.Equals(directoryName, identity.Id, StringComparison.Ordinal))
+            findings.Publication("publication-directory-mismatch", relative, "spec/id", "Published releases must live in entries/<id>/ matching spec.id.", identity.Id, directoryName);
 
         ValidateClassification(root, relative, findings, out var properties, out var execution);
         ValidateAssessmentAndRelations(root, relative, findings, identity, out var relationTargets, out var relationSources);

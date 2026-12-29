@@ -17,12 +17,12 @@ public sealed class SpecFixture : IDisposable
         Directory.CreateDirectory(Root);
     }
 
-    public ParsedRelease Parse(string id, string version, Func<string, string>? mutate = null, bool forPublication = true, string? fileName = null)
+    public ParsedRelease Parse(string id, string version, Func<string, string>? mutate = null, bool forPublication = true, string? fileName = null, string? directoryName = null)
     {
         var source = Path.Combine(CollectionRoot, "entries", id, $"{id}-{version}.toml");
         var text = File.ReadAllText(source);
         if (mutate is not null) text = mutate(text);
-        var directory = Path.Combine(Root, id);
+        var directory = Path.Combine(Root, directoryName ?? id);
         Directory.CreateDirectory(directory);
         var path = Path.Combine(directory, fileName ?? $"{id}-{version}.toml");
         File.WriteAllText(path, text);
@@ -203,10 +203,24 @@ public sealed class ValidationTests : IClassFixture<SpecFixture>
             .Replace("version = \"1.0.1\"", "version = \"1.10.3\"")
             .Replace("https://algspec.org/specs/sliding-argmax-deque-1.10.3.toml", "https://algspec.org/specs/fft-2-1.10.3.toml")
             .Replace("https://algspec.org/specs/sliding-argmax-deque-1.0.1.toml", "https://algspec.org/specs/fft-2-1.10.3.toml")
-            .Replace("entries/sliding-argmax-deque/sliding-argmax-deque-1.0.1.toml", "entries/fft-2/fft-2-1.10.3.toml"), fileName: "fft-2-1.10.3.toml");
+            .Replace("entries/sliding-argmax-deque/sliding-argmax-deque-1.0.1.toml", "entries/fft-2/fft-2-1.10.3.toml"), fileName: "fft-2-1.10.3.toml", directoryName: "fft-2");
         Assert.NotNull(release);
         Assert.Equal("fft-2", release!.Identity.Id);
         Assert.Equal("fft-2-1.10.3.toml", release.Identity.FileName);
+    }
+
+    [Fact]
+    public void PublicationRequiresDirectoryToMatchId()
+    {
+        var (_, findings) = _fixture.Inspect("sliding-argmax-deque", "1.0.1", forPublication: true);
+        Assert.DoesNotContain(findings.Items, f => f.Code == "publication-directory-mismatch");
+        var directory = Path.Combine(_fixture.Root, "wrong-directory");
+        Directory.CreateDirectory(directory);
+        var path = Path.Combine(directory, "sliding-argmax-deque-1.0.1.toml");
+        File.Copy(Path.Combine(_fixture.CollectionRoot, "entries", "sliding-argmax-deque", "sliding-argmax-deque-1.0.1.toml"), path, overwrite: true);
+        var mismatched = new Findings();
+        SpecFileValidator.Validate(path, _fixture.Root, mismatched, forPublication: true);
+        Assert.Contains(mismatched.Items, f => f.Code == "publication-directory-mismatch");
     }
 
     [Fact]

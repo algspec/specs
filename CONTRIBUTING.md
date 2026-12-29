@@ -18,7 +18,7 @@ Unsure whether a defect comes from the TOML or the renderer? Open it in either r
 
 ## Rules that are not negotiable
 
-1. **Never change a published release file.** Add a new `<id>-<version>.toml` and leave earlier bytes identical, including comments and whitespace.
+1. **Never change a published release file.** Add a new `<id>-<version>.toml` and leave earlier bytes identical, including comments and whitespace. The trusted byte inventory lives in the protected website repository; pull request checks compare your proposal against it.
 2. **A release identifies itself.** The filename is `<id>-<version>.toml`; `spec.canonical_url` is `https://algspec.org/specs/<id>-<version>.toml`; `spec.format_url` is `https://algspec.org/formats/1.1/`. A draft may omit `canonical_url` offline, but a catalog publication may not.
 3. **The catalog is separate.** Editorial selection and notices live in `catalog/<id>.json`, never inside a release TOML. Ask an editor to change recommendation or add a notice.
 4. **License and provenance.** New contributions use `CC0-1.0` unless an editor approves another eligible license. Confirm you have the right to submit the material; keep citations and third-party provenance visible. Apply the same accountability to AI-assisted entries and state what you independently checked.

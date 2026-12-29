@@ -16,7 +16,6 @@ A release is a specific immutable TOML file. An editorial recommendation is a se
 | `templates/` | Intentionally incomplete starter, complete example and authoring walkthrough. |
 | `validator/` | C# CLI: offline validation, inventory protection and snapshot export. |
 | `tests/` | xUnit tests pinning validation, catalog, route and inventory behaviour. |
-| `inventory/published-inventory.json` | Trusted byte/size/digest/public-path inventory for every published release. |
 | `.github/` | Validation workflow, website notification after trusted merges and issue forms. |
 
 ## Offline use
@@ -45,14 +44,14 @@ To produce the typed website snapshot (normally done by the website build):
 ```bash
 dotnet run --project validator -- validate . \
   --snapshot ../website/build/snapshot \
-  --inventory inventory/published-inventory.json
+  --inventory ../website/inventory/published-releases.json
 ```
 
-The snapshot schema is versioned separately from the TOML format edition and the public catalog API version. The website rejects unknown snapshot schema versions.
+The snapshot schema is versioned separately from the TOML format edition and the public catalog API version. The website rejects unknown snapshot schema versions. The trusted byte inventory lives in the protected website repository (`inventory/published-releases.json`), outside any specs pull request, so a proposal cannot whitelist changed bytes. Pass `--inventory` when validating a proposed collection against that trusted baseline.
 
 ## Publishes release bytes, not edits
 
-- Published TOML bytes are immutable. Compare against `inventory/published-inventory.json` is mandatory for publication. Removing a release, changing its public path or changing one comment/whitespace byte under an existing ID and version fails.
+- Published TOML bytes are immutable. The website production build compares against the trusted `inventory/published-releases.json` in `algspec/website`. Removing a release, changing its public path or changing one comment/whitespace byte under an existing ID and version fails.
 - To correct a published release, add a new version file and update `catalog/<id>.json` separately. Never edit the earlier file and never point `/specs/<id>-<version>.toml` to a successor.
 - `.gitattributes` marks TOML files as non-text so Git cannot normalise line endings. Do not run a formatter over `entries/`.
 - First-time inventory bootstrap is an explicit editor action, shown in the validator help; it is never automatic in publication.

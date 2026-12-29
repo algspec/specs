@@ -16,18 +16,84 @@ jobs:
       - name: Check out specs
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
+          path: specs
+          persist-credentials: false
+
+      - name: Check out trusted website inventory
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          repository: algspec/website
+          ref: main
+          path: website
           persist-credentials: false
 
       - name: Set up .NET from global.json
         uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
         with:
-          global-json-file: global.json
+          global-json-file: specs/global.json
 
       - name: Run validator tests
+        working-directory: specs
         run: dotnet test AlgSpec.slnx --configuration Release
 
-      - name: Validate the collection offline
-        run: dotnet run --project validator --configuration Release -- validate .
+      - name: Validate against the trusted published inventory
+        working-directory: specs
+        run: dotnet run --project validator --configuration Release -- validate . --inventory ../website/inventory/published-releases.json
+
+  preview:
+    name: Build local pull request preview with approved website main
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out proposed specs
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          path: specs
+          persist-credentials: false
+
+      - name: Check out approved website main
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          repository: algspec/website
+          ref: main
+          path: website
+          persist-credentials: false
+
+      - name: Set up Node
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version-file: website/.node-version
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@f40ffcd9367d9f12939873eb1018b921a783ffaa # v4
+        with:
+          version: 12.29.0
+          run_install: false
+
+      - name: Set up .NET from specs global.json
+        uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
+        with:
+          global-json-file: specs/global.json
+
+      - name: Install locked website dependencies
+        working-directory: website
+        run: pnpm install --frozen-lockfile
+
+      - name: Validate proposed collection and build read-only preview artifact
+        working-directory: website
+        env:
+          ALGSPEC_SPECS_DIR: ${{ github.workspace }}/specs
+        run: pnpm build
+
+      - name: Upload read-only preview artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: specs-pr-preview-${{ github.event.pull_request.number }}-${{ github.event.pull_request.head.sha }}
+          path: |
+            website/dist
+            website/build/deployment-manifest.json
+          retention-days: 7
+          if-no-files-found: error
 
   notify-website:
     name: Notify website after trusted merge
