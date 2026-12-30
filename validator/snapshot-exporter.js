@@ -174,8 +174,8 @@ function build(releases, decisions, specsCommit) {
     specsCommit,
     validatorVersion: "1.0.0",
     format: {
-      edition: "1.1",
-      url: "https://algspec.org/formats/1.1/",
+      edition: "1.2",
+      url: "https://algspec.org/formats/1.2/",
     },
     releases: releaseNodes,
     catalog: catalogNodes,

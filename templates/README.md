@@ -1,6 +1,6 @@
 # AlgSpec authoring templates
 
-`starter.toml` is intentionally incomplete and is labeled as a starter. It will not pass the validator until every required section is authored. `example.toml` is the complete, validated sliding argmax example from Appendix A of the 1.1 standard.
+`starter.toml` is intentionally incomplete and is labeled as a starter. It will not pass the validator until every required section is authored. `example.toml` is the complete, validated sliding argmax example from Appendix A of the 1.2 standard.
 
 ## Authoring sequence
 

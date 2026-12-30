@@ -1,0 +1,455 @@
+[spec]
+format = "1.2"
+format_url = "https://algspec.org/formats/1.2/"
+id = "hyperloglog-plus-plus"
+version = "1.0.1"
+canonical_url = "https://algspec.org/specs/hyperloglog-plus-plus-1.0.1.toml"
+title = "HyperLogLog++"
+summary = "Estimate the number of distinct byte strings in a stream using maxima of hash ranks. A high-precision sparse representation improves small counts. Dense registers, empirical bias correction and register-wise merging support large distributed unions."
+status = "draft"
+language = "en"
+updated = "2026-12-30"
+change = "Migrate to format 1.2. Add discovery metadata, the HLL alias and capability metadata for merging, streaming construction, set-operation limits, accuracy reporting, batching and retention. Preserve the fixed profile and cases."
+authors = ["AlgSpec contributors"]
+license = "CC0-1.0"
+origin = "Based on Heule, Nunkesser and Hall's HyperLogLog++ algorithm. This entry fixes a reproducible profile with p = 14, sparse precision 25, SHA-256 truncated to 64 bits, a fixed promotion rule and versioned empirical correction data. The sparse record layout and promotion threshold are local choices."
+
+[classification]
+kind = "data-structure"
+domains = ["stream-processing", "databases", "observability"]
+tasks = ["distinct-counting", "cardinality-estimation", "set-union"]
+techniques = ["probabilistic-counting", "mergeable-sketch", "hashing", "linear-counting"]
+inputs = ["byte-strings", "stream"]
+access = ["streaming", "in-memory"]
+execution = ["serial"]
+properties = ["randomized", "approximate", "online", "mutable", "incremental"]
+aliases = ["HLL", "HLL++", "HyperLogLog Plus Plus", "HyperLogLogPlus"]
+tags = ["count-distinct", "sparse-registers", "bias-correction", "distributed-aggregation"]
+resources = ["memory", "bandwidth", "cpu"]
+
+[discovery]
+problems = ["Estimate the number of distinct items in a large stream with bounded memory", "Count unique users across many partitions and merge the counts", "Speed up COUNT DISTINCT queries without storing every identifier"]
+search_terms = ["cardinality estimation sketch", "count distinct algorithm", "hyperloglog plus plus", "mergeable distinct count", "approximate unique visitor count"]
+common_applications = ["Analytics pipelines counting unique events", "Database COUNT DISTINCT acceleration", "Distributed telemetry and network flow cardinality", "Aggregating daily reach estimates across partitions"]
+
+[capabilities]
+supports_merge = true
+supports_weighted_observations = false
+supports_retractions = false
+supports_sliding_window = false
+supports_time_windows = false
+supports_out_of_order_events = false
+supports_error_target = false
+supports_failure_probability_target = false
+returns_error_bound = false
+supports_seeded_replay = false
+supports_single_pass = true
+requires_known_length = false
+supports_chunked_input = true
+supports_memory_budget = false
+supports_batch_queries = false
+supports_repeated_queries = true
+supports_expiration = false
+supports_multiplicity = false
+supports_concurrent_reads = false
+supports_union = false
+supports_intersection = false
+supports_difference = false
+supports_symmetric_difference = false
+supports_intersection_count = false
+supports_disjointness_test = false
+
+[assessment]
+applications = [
+  "Count distinct visitors or event identifiers across partitions with overlapping populations.",
+  "Maintain bounded-size summaries for frequent GROUP BY queries where exact distinct sets dominate memory.",
+  "Merge daily sketches into longer reporting intervals without replaying individual events."
+]
+avoid = [
+  "Billing, entitlement enforcement and other decisions requiring an exact distinct count.",
+  "Questions about which elements appeared, membership of one element, or removal of an individual observation.",
+  "Tiny intersections estimated by subtracting large noisy counts, where the difference can be smaller than the estimation error."
+]
+strengths = [
+  "Dense state stops growing with cardinality. A packed p = 14 sketch uses 12288 register bytes whether the stream contains a million or a billion distinct values.",
+  "Repeated elements, replayed partitions and overlaps do not increase register maxima after their first contribution.",
+  "Sparse precision reduces collisions between small populations before the sketch pays for a dense array."
+]
+drawbacks = [
+  "The result is an estimate. Transitioning between estimators can change it abruptly and may even reduce it after an insertion.",
+  "Many active groups can still consume substantial memory. A sparse dictionary can cost more than its serialized records.",
+  "The profile depends on specific empirical tables and on every producer hashing identical logical values identically."
+]
+implementation = "hard"
+difficulty_reason = "The register update is short. Reproducibility requires agreement on bit order, zero suffixes, sparse folding, numerical thresholds, neighbor selection and compatible merge state."
+failure_modes = [
+  "Counting zeros in the full hash instead of the suffix biases ranks according to the index.",
+  "Copying a sparse rank directly into a dense register discards the significance of eleven intervening bits.",
+  "Using a different input encoding or hash on one worker can count a repeated identity as a new element.",
+  "Adding per-shard estimates double counts overlap and loses the idempotence of register-wise union."
+]
+supersession = "unknown"
+selection_advice = "Use an exact set when the identity population is small and exact answers matter. For large unions compare register bytes per active group with the error the application can tolerate. Retain time-partitioned sketches if old intervals must expire."
+
+[[relations]]
+kind = "variant-of"
+target = "HyperLogLog"
+reason = "This profile uses 64-bit hashes, a higher-precision sparse phase, empirical bias correction and a calibrated linear-counting crossover. Its dense harmonic estimator retains the original register-maxima structure."
+sources = ["hll-paper", "hll-plus-paper"]
+
+[[relations]]
+kind = "uses"
+target = "Linear counting"
+reason = "The fraction of empty buckets estimates cardinality while enough buckets remain empty. Sparse and dense modes use different bucket universes."
+sources = ["hll-plus-paper"]
+
+[[relations]]
+kind = "alternative"
+target = "Exact hash set"
+reason = "An exact set stores identifiers or references and resolves collisions by equality. It supports membership and deletion with storage proportional to the distinct population."
+
+[contract]
+inputs = """
+A new sketch is empty. Add accepts one finite byte string including the empty string. Equality is exact byte equality. The producer must define a single canonical, unambiguous encoding for structured identifiers before using this interface. Merge accepts two sketches with the same identity domain and profile. Estimation reads one sketch.
+"""
+outputs = """
+Add and merge update the destination. Estimate returns an unrounded nonnegative binary64 approximation of the number of distinct byte strings, with zero for an empty sketch. No integer rounding or confidence interval is implicit. Fixture-only hash injection bypasses hashing to test the bit mapping.
+"""
+preconditions = [
+  "Use the same canonical encoding, identity namespace, hash, bit order, precisions, promotion rule, estimator and correction tables across the entire union.",
+  "Serialize access to a mutable sketch. Process independent partitions separately and merge completed states.",
+  "Use the specified correction data and floating-point rules. Treat inputs as independent of the hash outputs for the statistical model."
+]
+postconditions = [
+  "Replaying a byte string leaves the logical state unchanged after its first update. Estimation never changes the state.",
+  "Merging represents the union, including overlaps. A distinct source remains unchanged. Self-merge is a no-op.",
+  "For a fixed input set and profile, logical state and estimate are independent of insertion order, repetition and merge-tree shape."
+]
+errors = [
+  "Reject a missing or malformed byte string as invalid-input. Empty bytes are valid. Reject incompatible merges as incompatible-profile.",
+  "Reject malformed imported indices, impossible ranks, duplicate sparse records, incorrect lengths and inconsistent mode metadata as invalid-state.",
+  "If the pinned calibration data are missing or fail verification, report calibration-unavailable before using the profile. Never silently substitute another bias function.",
+  "On storage exhaustion or unrepresentable allocation size report allocation-failure or size-overflow. Stage fallible conversion or merge work before replacing the destination. Errors leave existing sketches unchanged."
+]
+edge_cases = [
+  "A suffix of all zero bits has rank suffix-width plus one. A leading one has rank 1. Zero in a register means unseen.",
+  "Hash collisions are indistinguishable. Two different byte strings with the same 64-bit hash have exactly the same effect as a duplicate.",
+  "At 3072 occupied sparse indices remain sparse. On the 3073rd distinct sparse index promote even if many fold into a single dense register.",
+  "An estimate can be inexact even in sparse mode. At cardinalities approaching the 64-bit hash space, collisions and rank saturation invalidate ordinary error guidance."
+]
+freedom = ["Choose sparse container, register packing, memory allocation and serialization while preserving the logical profile.", "Cache histograms or use vectorized maxima if the specified state and estimator remain unchanged."]
+randomness = """
+Use the first eight bytes of SHA-256 of the input bytes, interpreted as an unsigned big-endian integer. There is no salt, random seed, text terminator or length prefix in this profile. For analysis model distinct inputs as independent uniform 64-bit draws with identical inputs reusing their draw. Randomization refers to this hash model. A fixed byte stream always produces the same result. The model gives no protection against deliberately selected hash patterns.
+"""
+accuracy = """
+For sufficiently large ordinary cardinalities, well below hash saturation, the classical dense relative standard error is approximately 1.04/sqrt(m). With m = 16384 this is 0.008125, or 0.8125%. At one billion distinct values this scale corresponds to about 8.125 million values per standard deviation. It is neither a worst-case bound nor a promised confidence interval. Bias and dispersion depend on cardinality, the estimator selected and hash quality. Repeating one fixed dataset does not yield independent trials.
+"""
+
+[method]
+state = """
+Fixed profile constants are dense precision p = 14, m = 2^14 = 16384, sparse precision p' = 25, m' = 2^25 = 33554432, and promotion limit K = 3072. No independent tuning parameters apply to this profile. Changing a precision also changes its calibration requirements.
+
+Start with a sparse map from 25-bit indices to nonzero ranks 1..40. A compact record can use a 32-bit word (index << 6) OR rank with its high bit clear. A dense sketch contains m initially zero registers M[0..m-1] in 0..51. Six bits suffice for each. A byte per register is also valid. Maintain a representation tag and a profile identifier. Physical order and packing are internal.
+
+Normative calibration is datasketch v1.6.5, datasketch/hyperloglog_const.py, zero-based row 10 (p-4). X = _raw_estimate[10], Y = _bias[10], threshold = _thresholds[10] = 11500. Both vectors have 201 entries. Retain original order and pair X[j] with Y[j]. X begins at 11817.475 and ends at 81876.3884. Y begins at 11816.475 and ends at -42.6116000000038. Obtain the arrays from the versioned locator in sources. Only the calibration data are normative from that implementation.
+
+Verify each vector by concatenating its 201 IEEE 754 binary64 values as big-endian eight-byte words with no header or separator and computing SHA-256. The expected lowercase hex digests are
+X 3d17acbf8baf39bc1e69ec54c8c9261d67a21d53e3f604e5ed8fbf096e32f2ac
+Y 74c0e8237c8814c7ef4cc273f22ff9598c0ddf11cb25031eb2540bd719d35bbf
+"""
+steps = """
+1. Hash and split. Compute the 64-bit word h defined in contract.randomness. For precision q use the top q bits as unsigned index j = h >> (64-q). Let u be the low 64-q bits. For u = 0 return rank 65-q. Otherwise rank = 65-q-bit_length(u), where bit_length(1) = 1. This is one plus the number of leading zeros in the fixed-width suffix.
+
+2. Add. In sparse mode use q = 25. Set the entry at j to max(previous rank or 0, rank). If the occupied count now exceeds K, perform step 3. In dense mode use q = 14 and perform M[j] = max(M[j],rank). Replacing an existing sparse rank does not add an occupied index.
+
+3. Promote. Allocate a zeroed dense array. For each sparse pair (j,r), let i = j >> 11 and z = j AND 2047. If z is nonzero the dense rank is 12-bit_length(z), otherwise it is 11+r. Raise M[i] to the maximum of its current value and this dense rank. Publish dense mode and discard the sparse map. Never demote.
+
+4. Estimate sparse. Let k be the occupied sparse count. Return 0 for k = 0, otherwise return m' * ln(m'/(m'-k)). No dense correction is applied in this mode.
+
+5. Estimate dense. Form a histogram C[0..51] of register values and let V = C[0]. Compute W = sum over r of C[r]*2^(51-r) in an exact integer accumulator of at least 66 unsigned bits. Convert W to binary64 and divide by 2^51 to obtain Z = sum over i of 2^(-M[i]). The harmonic mean of 2^M[i] is m/Z. Set alpha = 0.7213/(1+1.079/m) and raw E = ((alpha*m)*m)/Z.
+
+6. Bias correction. If E <= 5*m = 81920, sort the 201 table indices j by (abs(E-X[j]), j) ascending. Select the first six. Starting at zero, add their signed Y values in that exact order and divide by six. Set Eadj = E minus this mean. For E > 81920 use Eadj = E. Do not clamp a negative bias or interpolate between just two entries.
+
+7. Small-count crossover. When V > 0 compute H = m*ln(m/V). If H <= 11500 return H. Otherwise, including when V = 0, return Eadj. Select on H, not on E or the true cardinality. Do not apply a 32-bit large-range correction. A fast path may compute H first and return immediately when selected.
+
+8. Merge. Validate compatibility. For two sparse maps combine equal indices by maximum rank. Keep the result sparse if its union has at most K occupied indices, otherwise promote it. If either input is dense the result is dense. Fold each sparse contribution using step 3 and take the per-index maximum across all dense contributions. A source need not be mutated or fully expanded to perform this fold. Never sum estimates or register values.
+"""
+correctness = """
+The index and suffix are disjoint. Under the uniform hash model each index is equally likely, and the probability that a suffix starts with at least t zeros is 2^(-t) up to its width. Larger populations therefore tend to create larger maxima. Reciprocals in the harmonic estimator limit the influence of isolated extreme ranks. Linear counting inverts the approximation that the empty fraction after n independent placements is exp(-n/m). Empirical bias subtraction addresses systematic error and does not provide exact counts.
+
+For a fixed sparse index the eleven bits z precede the sparse suffix in the dense suffix. A nonzero z fixes the dense rank regardless of the sparse rank. With z = 0 the dense rank increases by eleven. Both mappings preserve maxima, so folding commutes with union. A subset already above K implies the complete union is also above K. Consequently no merge tree needs to recover discarded sparse information. Maximum is associative, commutative and idempotent, proving exact state equivalence to a single pass. The cardinality computed from that state remains approximate.
+"""
+pitfalls = [
+  "Count leading zeros within the suffix width. A machine-wide count on a right-aligned suffix includes the vacated index bits and requires adjustment.",
+  "The dense harmonic sum includes every empty register with contribution 1. Omitting them produces severe overestimation.",
+  "Integer division in m/V destroys small estimates. Convert operands before dividing. Avoid ln(m/0) when no register is empty.",
+  "A set of sparse indices alone cannot recover the dense rank when all eleven extra index bits are zero. Retain the maximum sparse rank.",
+  "A 64-bit accumulator overflows for W when most dense registers are empty. Its maximum is 2^65. Widen before each left shift.",
+  "An in-place merge must not overwrite a sparse source still needed during promotion. Validate the full profile before combining any counts."
+]
+optimizations = [
+  "An ordered sparse vector supports linear two-way merging. A small update buffer can amortize insertion shifts if queries, merges and threshold checks include the buffered entries.",
+  "A maintained dense rank histogram reduces estimation scans to 52 counters. On an increase decrement the old counter and increment the new one. Rebuild or update this histogram during merges.",
+  "A byte per register enables straightforward vectorized unsigned maxima for dense merges. Six-bit packing saves 4096 bytes per sketch and requires careful cross-word extraction.",
+  "Select the six nearest table entries with a fixed-size ordered buffer. Preserve the distance and original-index tie order and the specified addition order."
+]
+implementation_notes = [
+  "Use binary64 round-to-nearest ties-to-even, correctly rounded decimal constants and natural logarithms, and the stated operation order without reassociation. Use correctly rounded logarithms for bitwise comparison. Fixture tolerances allow minor library differences away from branch boundaries.",
+  "The 3072-record threshold equates 3072 four-byte records with 12288 packed register bytes. It compares payloads only. Keep the same logical promotion threshold even when dictionary overhead or byte registers change the physical crossover.",
+  "In the dense family m = 2^p. Increasing p by one doubles the number of registers and reduces asymptotic relative standard error by a factor of sqrt(2). A different p requires a distinct compatible profile with its own threshold and tables.",
+  "For reproducibility retain the calibration vectors with the implementation. Verify them once during initialization. They are common to every sketch of this profile.",
+  "This profile specifies logical state and numerical behavior, not a wire format. Do not assume compatibility with a vendor's HLL++ state based on its name or precision alone."
+]
+example = """
+For prehashed word 0000008000000000 the sparse pair is (1,40). Its extra eleven bits represent 1, so its dense pair is (0,11). Word 0000004000000000 gives sparse (0,1), which folds to dense (0,12). Together they occupy two sparse buckets but just one dense register with maximum 12. Repeating either input makes no change. While sparse their estimate is 33554432*ln(33554432/33554430), approximately 2.0000000596.
+"""
+
+[[invariants]]
+id = "maxima"
+statement = "Each active register stores the maximum rank for its index in the current precision, with zero for an unseen index. Sparse ranks lie in 1..40 and dense ranks in 0..51."
+when = "After initialization, each add and each merge."
+
+[[invariants]]
+id = "mode"
+statement = "Sparse mode holds precisely the distinct 25-bit indices and their maxima while their count is at most 3072. Beyond that count dense state equals a direct p = 14 pass."
+when = "At completed operation boundaries."
+
+[[invariants]]
+id = "union"
+statement = "Combining compatible states gives the logical state of one pass over their union, including when their populations intersect."
+when = "After merging or replaying data."
+
+[[invariants]]
+id = "estimator"
+statement = "In dense mode the histogram sums to 16384 and Z is positive. In sparse mode k < m'. Exactly one specified estimator supplies the returned result."
+when = "During estimation."
+
+[[operations]]
+id = "add"
+behavior = "Hash one byte string and update its maximum, promoting on the first excess sparse index according to steps 1–3."
+invariants = ["maxima", "mode", "union"]
+
+[[operations]]
+id = "estimate"
+behavior = "Return the unrounded cardinality estimate using steps 4–7 without changing logical state."
+invariants = ["maxima", "mode", "estimator"]
+
+[[operations]]
+id = "merge"
+behavior = "Replace the destination by the union of two compatible sketches as in step 8."
+invariants = ["maxima", "mode", "union"]
+
+[complexity]
+symbols = [
+  "l = input byte length",
+  "m = dense register count, fixed at 16384",
+  "k = occupied sparse indices in one sketch",
+  "s = total sparse entries across the two merge operands",
+  "K = sparse occupancy limit, fixed at 3072",
+  "b = calibration row length, fixed at 201"
+]
+model = "Count register and record operations, with streaming hash cost linear in input length. Baseline uses a sorted sparse vector, a dense array, a transient histogram and a full comparison sort for neighbor selection. Parameters are displayed to expose practical costs despite their fixed values."
+space = "O(k+1) sparse or O(m) dense. Staged conversion or merge peaks at O(m+s+1) words beyond existing storage. Calibration occupies 3216 shared bytes for two binary64 vectors. No input history is retained."
+reason = "Sparse insertion can shift the vector. Promotion initializes m slots and folds each sparse pair once. Dense estimation visits every register and may sort b distances. Dense union visits each register once. Sparse union merges ordered streams."
+
+[[costs]]
+operation = "add"
+worst = "O(1+l+K+m) including promotion"
+typical = "Dense add takes O(1+l). An existing sparse index needs O(log(k+2)) comparisons after hashing. A new sparse index can require O(k) shifts. A hash map offers expected constant update work after hashing."
+amortized = "At most one O(m+K) promotion per initially empty sketch without resets. This does not remove vector insertion costs."
+auxiliary = "O(1) for streaming hash and an existing slot. Up to O(m+K) for staged promotion."
+
+[[costs]]
+operation = "estimate"
+worst = "O(m+b log b) dense, O(1) sparse with stored occupancy"
+typical = "Dense scans cost O(m) when linear counting is used first or the raw estimate exceeds 5*m. The small bias table matters mainly in the middle range."
+auxiliary = "O(b+52) temporary entries for distances and histogram. Sparse estimation needs O(1)."
+
+[[costs]]
+operation = "merge"
+worst = "O(1+s+m)"
+typical = "Two sparse inputs remaining sparse take O(1+s). Two dense inputs take O(m). Folding a sparse source into a validated mutable dense destination needs O(k) updates if no full copy is required."
+auxiliary = "O(1+s+m) for staged union. Validated dense-to-dense maximum can run in place with constant auxiliary space."
+
+[[performance]]
+id = "promotion"
+operation = "add"
+basis = "analytical"
+workload = "A single growing group receives distinct 16-byte identifiers until its 3073rd sparse index. Use compact sparse records and packed dense storage."
+environment = "Single CPU core with 64-byte cache lines and in-memory contiguous buffers."
+expectation = "Before promotion the 3072 records occupy 12288 bytes. Folding the incoming pair directly into a new dense array while retaining the old vector temporarily holds 24576 payload bytes. The transition causes a one-time latency spike."
+bottlenecks = ["Vector shifts", "Allocation and clearing", "Packed register updates"]
+sensitivity = "Repeated identities or sparse index collisions delay conversion. Variable-sized records, spare capacity and hash tables change the physical peak."
+comparison = "An always-dense packed sketch allocates 12288 register bytes from the start and avoids conversion, but uses fewer index bits for small counts."
+evidence = "3072*4 = 16384*6/8 = 12288. A staged transition holds both payloads until commit."
+limitations = "Excludes metadata, allocator overhead, hashing and scratch space. No elapsed time is inferred."
+
+[[performance]]
+id = "large-stream"
+operation = "add"
+basis = "judgment"
+workload = "One billion distinct 16-byte IDs, interleaved with duplicate events, updating one dense sketch."
+environment = "Single CPU worker, one byte per register, register array resident in a 32 KiB or larger L1 data cache when competing data is limited."
+expectation = "The 16 KiB array can stay hot. Every input still requires hashing, but as maxima rise fewer accesses change a register."
+bottlenecks = ["Hash cost for short inputs", "Cache competition", "Data-dependent register loads"]
+sensitivity = "Interleaving many groups multiplies the working set. With 10000 dense groups the byte arrays alone need 163840000 bytes."
+comparison = "An exact set retaining one billion original 16-byte identifiers needs 16 billion key bytes before indexing overhead. It preserves exact answers and identity membership."
+evidence = "Each dense update touches one index independent of the distinct population. Replaying known data cannot raise its previous maximum."
+limitations = "The billion-element workload is an engineering prediction. Validation used smaller populations."
+
+[[performance]]
+id = "dashboard"
+operation = "estimate"
+basis = "analytical"
+workload = "Estimate 10000 dense groups in one dashboard refresh, without maintained histograms. Each group uses byte registers."
+environment = "One CPU thread reading contiguous in-memory arrays on a machine with less than 156 MiB of last-level cache."
+expectation = "A full pass reads 163840000 register bytes, about 156.25 MiB. Repeated scans of all groups can become bandwidth limited."
+bottlenecks = ["Sequential memory traffic", "Histogram increments", "Bias lookup for intermediate counts"]
+sensitivity = "A maintained histogram of 52 unsigned 16-bit counts per group reduces the counter payload scanned to 1040000 bytes, at the cost of additional writes during successful updates."
+comparison = "An exact set with a maintained size field can report the size in one read. Sparse mode also uses only its occupancy and a logarithm."
+evidence = "10000*16384 bytes for full scans versus 10000*52*2 bytes for histograms. Each histogram count is at most 16384."
+limitations = "Logical bytes read exclude cache-line padding, calibration access, writes and output. These figures are not measured memory-bus traffic."
+
+[[performance]]
+id = "partition-union"
+operation = "merge"
+basis = "analytical"
+workload = "Reduce 64 completed dense byte-register sketches into the first sketch using 63 serial in-place merges."
+environment = "Single core, contiguous in-memory arrays, no network or serialization cost."
+expectation = "The reduction needs 1032192 register comparisons and reads 1008 KiB of source payload. The 16 KiB accumulator can be reused across merges."
+bottlenecks = ["Source memory bandwidth", "Unpacking if storage is compressed"]
+sensitivity = "Overlap does not reduce a full dense scan. Sparse sources with few indices can be folded directly. A tree reduction enables parallel workers but adds coordination."
+comparison = "An exact-set union normally processes keys in proportion to the population of each input. Dense merge work depends on precision and partition count."
+evidence = "63*16384 = 1032192 source bytes with one pairwise maximum per byte."
+limitations = "Excludes accumulator reads and writes. Vector instructions can compute several maxima at once."
+
+[[checks]]
+id = "fixtures"
+operations = ["add", "estimate", "merge"]
+kind = "example"
+invariants = ["maxima", "mode", "union", "estimator"]
+procedure = """
+Start empty. Values in bytes are hex-encoded raw byte strings. Values in hashes, left and right are hex-encoded 64-bit words injected after hashing. For add, return the hash words in input order, sorted sparse pairs and nonzero dense pairs from a diagnostic fold of a copy. For merge, build the two sides independently and return sorted sparse pairs after union. For estimate, optional generator [count,rank] supplies one hash for each i = 0 through count-1, namely (i << 50) OR (1 << (50-rank)). These synthetic words set distinct dense indices and the stated dense rank. Return [mode, selected estimator, unrounded value].
+"""
+acceptance = "Require exact hashes, modes, estimator labels, indices and ranks. For estimate values allow absolute error at most 1e-8. Fixture tags sparse-linear, dense-linear, bias and raw identify the selected calculation."
+cases = ["known-bytes", "suffixes", "overlap", "empty", "sparse-limit", "promotion-point", "corrected", "uncorrected"]
+
+[[cases]]
+id = "known-bytes"
+operation = "add"
+input = '{"bytes":["","616263","616263"]}'
+expected = '{"hashes":["e3b0c44298fc1c14","ba7816bf8f01cfea","ba7816bf8f01cfea"],"sparse":[[24440877,2],[29843848,1]],"dense":[[11934,6],[14572,3]]}'
+note = "The empty byte string counts as an element. The two occurrences of abc change state only once."
+
+[[cases]]
+id = "suffixes"
+operation = "add"
+input = '{"hashes":["0000000000000001","0000000000000000","0000008000000000","ffffffffffffffff"]}'
+expected = '{"hashes":["0000000000000001","0000000000000000","0000008000000000","ffffffffffffffff"],"sparse":[[0,40],[1,40],[33554431,1]],"dense":[[0,51],[16383,1]]}'
+note = "Covers all-zero suffixes, maximum indices and a sparse rank increase."
+
+[[cases]]
+id = "overlap"
+operation = "merge"
+input = '{"left":["0000004000000000","0000008000000000"],"right":["0000000000000001","0000008000000000","ffffffffffffffff"]}'
+expected = '[[0,39],[1,40],[33554431,1]]'
+
+[[cases]]
+id = "empty"
+operation = "estimate"
+input = '{"hashes":[]}'
+expected = '["sparse","sparse-linear",0]'
+
+[[cases]]
+id = "sparse-limit"
+operation = "estimate"
+input = '{"generator":[3072,1]}'
+expected = '["sparse","sparse-linear",3072.140633581301]'
+
+[[cases]]
+id = "promotion-point"
+operation = "estimate"
+input = '{"generator":[3073,1]}'
+expected = '["dense","dense-linear",3403.1941679876527]'
+note = "The artificial inputs deliberately avoid dense index collisions. This verifies estimator selection and is not a random accuracy trial."
+
+[[cases]]
+id = "corrected"
+operation = "estimate"
+input = '{"generator":[16384,1]}'
+expected = '["dense","bias",19315.42233710387]'
+note = "All dense registers are 1. Raw E is approximately 23634.001937103872. The six table indices in order are 47, 48, 46, 49, 45 and 50."
+
+[[cases]]
+id = "uncorrected"
+operation = "estimate"
+input = '{"generator":[16384,3]}'
+expected = '["dense","raw",94536.00774841549]'
+
+[[checks]]
+id = "cardinality-sweep"
+operations = ["add", "estimate", "merge"]
+kind = "statistical"
+seed = 0
+invariants = ["maxima", "mode", "union", "estimator"]
+procedure = """
+Use 64 trials t = 0..63. In trial t encode distinct item i as the four-byte unsigned big-endian t followed by the eight-byte unsigned big-endian i. Use the first n items starting at i = 0 for each n in the table below. Hash every item as specified. Within a trial the populations are nested. Different trials use disjoint byte strings.
+
+For every n compute e = (estimate-n)/n. Across trials at that n compute the mean e, sample standard deviation with divisor 63 and root mean square sqrt(sum(e^2)/64). Report percentages. The following results were obtained by evaluating the reference formulas directly with Python binary64 arithmetic and the pinned arrays. Values are rounded to five decimal places.
+
+n         mean error %    sample SD %    RMS error %
+100          0.00015        0.00000        0.00015
+3000         0.00291        0.00710        0.00762
+3072         0.00305        0.00694        0.00753
+3073        -0.00146        0.69814        0.69267
+5000         0.06342        0.65917        0.65707
+11500        0.17395        0.79880        0.81140
+20000        0.26429        0.72190        0.76344
+50000        0.21930        0.69310        0.72179
+82000        0.24086        0.69268        0.72823
+100000       0.14121        0.69620        0.70502
+
+Promotion depends on occupied indices. At n = 3073 a sparse collision can leave the sketch sparse. The trial table describes this fixed corpus and does not imply that arbitrary streams have these errors.
+"""
+acceptance = "For the specified corpus reproduce each reported statistic within 0.00002 percentage points. As a separate regression screen require absolute mean error below 0.5% and RMS error below 1.5% at every listed n. These are test criteria for this corpus, not per-sketch guarantees."
+
+[[checks]]
+id = "duplicates-and-shards"
+operations = ["add", "estimate", "merge"]
+kind = "property"
+invariants = ["maxima", "mode", "union"]
+procedure = "Use each cardinality-sweep population. Compare the original stream, three consecutive copies of every item, and the original followed by 1000 more copies of each of the first ten items. Split the original by i mod 8. Merge shards in ascending order and in a balanced tree. Repeat one shard and self-merge the final sketch. Compare sparse maps before folding when applicable and use an independent direct p = 14 pass as the dense oracle."
+acceptance = "Duplicates, shard order and replay leave the final logical state and estimate unchanged. For every sparse state, folding a copy must reproduce the direct dense registers exactly. Compare dense registers rather than sparse and dense estimates."
+
+[[checks]]
+id = "merge-transition"
+operations = ["add", "merge", "estimate"]
+kind = "differential"
+invariants = ["maxima", "mode", "union"]
+procedure = "Using the rank-1 generator, build one sketch from indices 0..2047 and another from 1024..3071. Merge them, then add index 3072 via a singleton shard. Merge a sparse copy of the first shard into the dense result in both operand orders. Finally try a source marked with a different hash profile."
+acceptance = "The first union has 3072 sparse records. The next union promotes and equals the promotion-point fixture. Both mixed merges preserve those dense registers. The incompatible merge returns incompatible-profile without mutation."
+
+[[sources]]
+id = "hll-plus-paper"
+kind = "paper"
+title = "HyperLogLog in Practice: Algorithmic Engineering of a State of the Art Cardinality Estimation Algorithm"
+authors = ["Stefan Heule", "Marc Nunkesser", "Alexander Hall"]
+year = 2013
+locator = "https://research.google.com/pubs/archive/40671.pdf"
+note = "Basis for sparse precision, empirical bias correction, the 64-bit hash domain and linear-counting crossover."
+
+[[sources]]
+id = "calibration"
+kind = "dataset"
+title = "datasketch v1.6.5 HyperLogLog++ calibration arrays"
+locator = "https://raw.githubusercontent.com/ekzhu/datasketch/v1.6.5/datasketch/hyperloglog_const.py"
+note = "Normative p = 14 data only. Select row 10 of _raw_estimate and _bias and entry 10 of _thresholds. Verify the binary64 digests in method.state. The package's hash, storage and indexing conventions are not part of this profile."
+
+[[sources]]
+id = "hll-paper"
+kind = "paper"
+title = "HyperLogLog: The analysis of a near-optimal cardinality estimation algorithm"
+authors = ["Philippe Flajolet", "Éric Fusy", "Olivier Gandouet", "Frédéric Meunier"]
+year = 2007
+locator = "https://algo.inria.fr/flajolet/Publications/FlFuGaMe07.pdf"
+note = "Harmonic estimator and asymptotic relative standard error."

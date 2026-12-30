@@ -1,6 +1,6 @@
 [spec]
-format = "1.1"
-format_url = "https://algspec.org/formats/1.1/"
+format = "1.2"
+format_url = "https://algspec.org/formats/1.2/"
 id = "sliding-argmax-deque"
 version = "1.0.0"
 canonical_url = "https://algspec.org/specs/sliding-argmax-deque-1.0.0.toml"
@@ -8,7 +8,7 @@ title = "Earliest sliding maximum with a monotonic deque"
 summary = "Report the earliest index of a maximum in each complete fixed-width window."
 status = "draft"
 language = "en"
-updated = "2026-12-28"
+updated = "2026-12-30"
 authors = ["AlgSpec example editors"]
 license = "CC0-1.0"
 origin = "Illustrative derivation from the dominance argument in method.correctness."
@@ -25,6 +25,15 @@ execution = ["serial"]
 aliases = ["Running maximum index"]
 tags = ["rolling-window", "time-series"]
 
+[discovery]
+problems = ["Find the first occurrence of the highest value in each moving window"]
+search_terms = ["rolling peak location", "sliding window maximum index"]
+common_applications = ["Sensor monitoring", "Time-series analysis"]
+
+[capabilities]
+supports_arbitrary_ranges = false
+returns_position = true
+
 [assessment]
 applications = ["Track peak sample positions in fixed-rate sensor streams."]
 avoid = ["Use a scan for a single window or a range index for arbitrary query intervals."]
@@ -34,6 +43,12 @@ implementation = "moderate"
 difficulty_reason = "The strict comparison and expiration order are easy to get wrong."
 failure_modes = ["Removing equal values loses the earliest winner."]
 supersession = "unknown"
+
+[[relations]]
+kind = "alternative"
+target = "Direct scan of each window"
+reason = "A scan needs no candidate deque but revisits overlapping samples."
+conditions = "Consider a scan for a single window or very small widths."
 
 [contract]
 inputs = "A finite sequence x of signed integers and integer width k. Indices start at zero."
@@ -78,13 +93,13 @@ invariants = ["order"]
 [complexity]
 symbols = ["n = sequence length", "k = valid width"]
 model = "Constant-time comparisons and deque ends. Output is streamed."
-space = "O(min(n,k) + 1) auxiliary words"
+space = "O(min(n,k) + 1) live words. A ring preallocated for k pairs reserves O(k) words."
 reason = "Each item enters once and leaves at most once. At most k candidates survive."
 
 [[costs]]
 operation = "scan"
-worst = "O(n + 1)"
-typical = "O(n + 1) for a full scan of valid input"
+worst = "O(n + 1) with on-demand storage, or O(n + k) with eager initialization"
+typical = "O(n + 1) with on-demand storage. Eagerly initializing k slots adds O(k)."
 
 [[performance]]
 id = "sensor"

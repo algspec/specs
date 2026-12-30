@@ -12,6 +12,7 @@ A release is a specific immutable TOML file. An editorial recommendation is a se
 | `entries/<id>/<id>-<version>.toml` | One file per release. The directory, filename and `[spec]` identity must agree. |
 | `catalog/<id>.json` | Editorial selection (`recommended_version` or null, optional `preview_version`) and dated notices. |
 | `formats/1.1/` | Algorithm Specification 1.1 standard and stable format reference source. |
+| `formats/1.2/` | Algorithm Specification 1.2 standard and stable format reference source. |
 | `guides/` | Editor-maintained problem guides rendered by the website. |
 | `needs/open-tasks.json` | Genuine open editorial requests; the website rotates one on the homepage. |
 | `templates/` | Intentionally incomplete starter, complete example and authoring walkthrough. |
@@ -30,7 +31,7 @@ pnpm install --frozen-lockfile
 node validator/cli.js validate .
 ```
 
-The validator scans `entries/` only; `contrib/` is a staging area and is not validated or published. It parses TOML, dispatches on `format = "1.1"`, checks the closed schema, references, evidence/status rules, fixtures and catalog eligibility. It never executes pseudocode, runs contributor code or fetches a URL. Every run is offline and deterministic.
+The validator scans `entries/` only; `contrib/` is a staging area and is not validated or published. It parses TOML, dispatches on the quoted `format` (`1.1` or `1.2`), checks the closed schema, references, evidence/status rules, fixtures and catalog eligibility. It never executes pseudocode, runs contributor code or fetches a URL. Every run is offline and deterministic.
 
 A contributor changing only wording can use the [website contribution guide](https://algspec.org/contribute/) or the issue forms without cloning the repository or installing frontend tools.
 

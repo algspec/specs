@@ -1,4 +1,4 @@
-// Validates one AlgSpec 1.1 TOML release against the closed schema and cross-record rules.
+// Validates one AlgSpec 1.1 or 1.2 TOML release against the declared closed schema and cross-record rules.
 // Not responsible for catalog selection, byte inventory or generated routes.
 // Called by Program for each entry file discovered in a collection.
 import { createHash } from "node:crypto";
@@ -30,6 +30,7 @@ import {
   performanceBases,
   recordArray,
   relationKinds,
+  relationKinds12,
   sourceKinds,
   statistics,
   statuses,
@@ -40,12 +41,16 @@ import {
   unitValues,
 } from "./toml-rules.js";
 
-const EXPECTED_FORMAT = "1.1";
-const EXPECTED_FORMAT_URL = "https://algspec.org/formats/1.1/";
+const EXPECTED_FORMATS = {
+  "1.1": "https://algspec.org/formats/1.1/",
+  "1.2": "https://algspec.org/formats/1.2/",
+};
 const CANONICAL_PREFIX = "https://algspec.org/specs/";
 const MAX_LONG = 9223372036854775807n;
+const MIN_LONG = -9223372036854775808n;
+const CAPABILITY_KEY_PATTERN = /^[a-z][a-z0-9]*(_[a-z0-9]+)*$/;
 
-const rootKeys = [
+const rootBaseKeys = [
   "spec",
   "classification",
   "assessment",
@@ -63,6 +68,14 @@ const rootKeys = [
   "cases",
   "sources",
   "reviews",
+];
+const rootKeys = rootBaseKeys;
+const rootKeys12 = [
+  "spec",
+  "classification",
+  "discovery",
+  "capabilities",
+  ...rootBaseKeys.slice(2),
 ];
 const rootRequired = [
   "spec",
@@ -348,7 +361,10 @@ function validate(fullPath, collectionRoot, findings, forPublication) {
     findings.error("invalid-utf8", relativePath, "", "File is not valid UTF-8.");
     return null;
   }
-  if (text.length > 0 && text.charCodeAt(0) === 0xfeff) text = text.slice(1);
+  if (text.length > 0 && text.charCodeAt(0) === 0xfeff) {
+    findings.error("byte-order-mark", relativePath, "", "File must not start with a UTF-8 byte order mark.");
+    return null;
+  }
 
   let root;
   try {
@@ -362,8 +378,19 @@ function validate(fullPath, collectionRoot, findings, forPublication) {
     return null;
   }
 
-  checkKeys(root, "", findings, relativePath, rootKeys, rootRequired);
-  const identity = validateSpec(root, relativePath, fileName, findings, forPublication);
+  const rawSpec = isTomlTable(root.spec) ? root.spec : null;
+  const rawFormat =
+    rawSpec !== null && Object.hasOwn(rawSpec, "format") ? rawSpec.format : null;
+  const edition = rawFormat === "1.1" ? "1.1" : "1.2";
+  checkKeys(
+    root,
+    "",
+    findings,
+    relativePath,
+    edition === "1.2" ? rootKeys12 : rootKeys,
+    rootRequired,
+  );
+  const identity = validateSpec(root, relativePath, fileName, findings, forPublication, edition);
   if (identity === null) return null;
   const directoryName = basename(dirname(fullPath));
   if (forPublication && directoryName !== identity.id) {
@@ -378,7 +405,14 @@ function validate(fullPath, collectionRoot, findings, forPublication) {
   }
 
   const classification = validateClassification(root, relativePath, findings);
-  const relationSources = validateAssessmentAndRelations(root, relativePath, findings);
+  if (edition === "1.2") validateDiscoveryAndCapabilities(root, relativePath, findings);
+  const relationSources = validateAssessmentAndRelations(
+    root,
+    relativePath,
+    findings,
+    edition,
+    identity,
+  );
   validateContract(
     root,
     relativePath,
@@ -415,26 +449,27 @@ function validate(fullPath, collectionRoot, findings, forPublication) {
   };
 }
 
-function validateSpec(root, file, fileName, findings, forPublication) {
+function validateSpec(root, file, fileName, findings, forPublication, edition) {
   const spec = tableValue(root, "spec", "", findings, file, true);
   if (spec === null) return null;
   checkKeys(spec, "spec", findings, file, specKeys, specRequired);
 
+  const expectedFormatUrl = EXPECTED_FORMATS[edition];
   const format = stringValue(spec, "format", "spec", findings, file, true, true);
-  if (format !== null && format !== EXPECTED_FORMAT) {
+  if (format !== null && format !== edition) {
     findings.error("unsupported-format", file, "spec/format", "Unsupported specification format.", {
-      expected: EXPECTED_FORMAT,
+      expected: edition,
       actual: format,
     });
   }
   const formatUrl = stringValue(spec, "format_url", "spec", findings, file, true, true);
-  if (formatUrl !== null && formatUrl !== EXPECTED_FORMAT_URL) {
+  if (formatUrl !== null && formatUrl !== expectedFormatUrl) {
     findings.error(
       "invalid-format-url",
       file,
       "spec/format_url",
-      "format_url must use the exact 1.1 reference URL.",
-      { expected: EXPECTED_FORMAT_URL, actual: formatUrl },
+      `format_url must use the exact ${edition} reference URL.`,
+      { expected: expectedFormatUrl, actual: formatUrl },
     );
   }
   const id = stringValue(spec, "id", "spec", findings, file, true, true);
@@ -455,7 +490,7 @@ function validateSpec(root, file, fileName, findings, forPublication) {
   }
   const status = enumValue(spec, "status", "spec", findings, file, true, statuses);
   const title = stringValue(spec, "title", "spec", findings, file, true, true);
-  if (title !== null && (title.length < 1 || title.length > 160)) {
+  if (title !== null && ([...title].length < 1 || [...title].length > 160)) {
     findings.error(
       "invalid-length",
       file,
@@ -464,7 +499,7 @@ function validateSpec(root, file, fileName, findings, forPublication) {
     );
   }
   const summary = stringValue(spec, "summary", "spec", findings, file, true, true);
-  if (summary !== null && (summary.length < 1 || summary.length > 400)) {
+  if (summary !== null && ([...summary].length < 1 || [...summary].length > 400)) {
     findings.error(
       "invalid-length",
       file,
@@ -654,7 +689,71 @@ function validateClassification(root, file, findings) {
   return { properties, execution };
 }
 
-function validateAssessmentAndRelations(root, file, findings) {
+function validateDiscoveryAndCapabilities(root, file, findings) {
+  if (Object.hasOwn(root, "discovery")) {
+    const discovery = tableValue(root, "discovery", "", findings, file, false);
+    if (discovery !== null) {
+      const keys = ["problems", "search_terms", "common_applications"];
+      checkKeys(discovery, "discovery", findings, file, keys, []);
+      if (Object.keys(discovery).length === 0) {
+        findings.error(
+          "empty-table",
+          file,
+          "discovery",
+          "discovery must contain at least one search phrase field.",
+        );
+      }
+      for (const key of keys) {
+        if (Object.hasOwn(discovery, key)) {
+          lineArray(discovery, key, "discovery", findings, file, false);
+        }
+      }
+    }
+  }
+  if (Object.hasOwn(root, "capabilities")) {
+    const capabilities = root.capabilities;
+    if (!isTomlTable(capabilities)) {
+      findings.error(
+        "invalid-type",
+        file,
+        "capabilities",
+        "'capabilities' must be a table mapping names to boolean flags.",
+      );
+      return;
+    }
+    const keys = Object.keys(capabilities);
+    if (keys.length === 0) {
+      findings.error(
+        "empty-table",
+        file,
+        "capabilities",
+        "capabilities must contain at least one entry.",
+      );
+    }
+    for (const key of keys) {
+      const path = `capabilities/${key}`;
+      if (key.length < 1 || key.length > 64 || !CAPABILITY_KEY_PATTERN.test(key)) {
+        findings.error(
+          "invalid-capability-key",
+          file,
+          path,
+          "Capability names must be 1-64 characters matching [a-z][a-z0-9]*(_[a-z0-9]+)*.",
+          { actual: key },
+        );
+      }
+      if (typeof capabilities[key] !== "boolean") {
+        findings.error(
+          "invalid-type",
+          file,
+          path,
+          "Capability values must be boolean flags.",
+        );
+      }
+    }
+  }
+}
+
+function validateAssessmentAndRelations(root, file, findings, edition, identity) {
   const sourceRefs = new Set();
   const assessment = tableValue(root, "assessment", "", findings, file, true);
   let supersession = null;
@@ -698,21 +797,40 @@ function validateAssessmentAndRelations(root, file, findings) {
 
   const records = recordArray(root, "relations", "", findings, file, false) ?? [];
   const seen = new Set();
-  let successorCount = 0;
+  const seenEntry = new Set();
+  const allowedRelationKinds = edition === "1.2" ? relationKinds12 : relationKinds;
+  let supersededByCount = 0;
   let index = 0;
   for (const relation of records) {
     const path = `relations/${index}`;
     checkKeys(relation, path, findings, file, relationKeys, relationRequired);
-    const kind = enumValue(relation, "kind", path, findings, file, true, relationKinds);
+    const kind = enumValue(
+      relation,
+      "kind",
+      path,
+      findings,
+      file,
+      true,
+      allowedRelationKinds,
+    );
     const target = stringValue(relation, "target", path, findings, file, true, true);
     stringValue(relation, "reason", path, findings, file, true);
     if (Object.hasOwn(relation, "conditions")) {
       stringValue(relation, "conditions", path, findings, file, false);
     }
+    let entry = null;
     if (Object.hasOwn(relation, "entry")) {
-      const entry = stringValue(relation, "entry", path, findings, file, false, true);
+      entry = stringValue(relation, "entry", path, findings, file, false, true);
       if (entry !== null && !isId(entry)) {
         findings.error("invalid-id", file, `${path}/entry`, "relation entry must be a valid ID.");
+      }
+      if (entry !== null && entry === identity.id) {
+        findings.error(
+          "self-relation",
+          file,
+          `${path}/entry`,
+          "A relation entry must identify another method, not spec.id.",
+        );
       }
       if (Object.hasOwn(relation, "version")) {
         const rv = stringValue(relation, "version", path, findings, file, false, true);
@@ -733,8 +851,10 @@ function validateAssessmentAndRelations(root, file, findings) {
         "A relation version is permitted only with an entry link.",
       );
     }
+    if (kind === "superseded-by") {
+      supersededByCount += 1;
+    }
     if (kind === "superseded-by" || kind === "supersedes") {
-      successorCount += 1;
       if (!Object.hasOwn(relation, "conditions")) {
         findings.error(
           "missing-field",
@@ -746,10 +866,31 @@ function validateAssessmentAndRelations(root, file, findings) {
     }
     if (
       kind !== null &&
+      entry !== null &&
+      edition === "1.2" &&
+      !addUnique(seenEntry, `${kind}\u0000${entry}`)
+    ) {
+      findings.error(
+        "duplicate-relation",
+        file,
+        path,
+        "Duplicate relation kind and entry pair.",
+      );
+    }
+    if (
+      kind !== null &&
       target !== null &&
       !addUnique(seen, `${kind}\u0000${target}`)
     ) {
       findings.error("duplicate-relation", file, path, "Duplicate relation kind and target pair.");
+    }
+    if (edition === "1.2" && kind === "compared-with" && !Object.hasOwn(relation, "sources")) {
+      findings.error(
+        "missing-field",
+        file,
+        `${path}/sources`,
+        "A compared-with relation requires at least one source reference.",
+      );
     }
     if (Object.hasOwn(relation, "sources")) {
       const refs = idArray(relation, "sources", path, findings, file, false) ?? [];
@@ -757,7 +898,7 @@ function validateAssessmentAndRelations(root, file, findings) {
     }
     index += 1;
   }
-  if ((supersession === "partial" || supersession === "general") && successorCount === 0) {
+  if ((supersession === "partial" || supersession === "general") && supersededByCount === 0) {
     findings.error(
       "missing-successor",
       file,
@@ -765,7 +906,7 @@ function validateAssessmentAndRelations(root, file, findings) {
       "A partial or general supersession requires a successor relation.",
     );
   }
-  if ((supersession === "unknown" || supersession === "none-known") && successorCount > 0) {
+  if ((supersession === "unknown" || supersession === "none-known") && supersededByCount > 0) {
     findings.error(
       "unexpected-successor",
       file,
@@ -795,18 +936,42 @@ function validateContract(root, file, findings, properties, execution) {
   checkKeys(contract, "contract", findings, file, contractKeys, contractRequired);
   stringValue(contract, "inputs", "contract", findings, file, true);
   stringValue(contract, "outputs", "contract", findings, file, true);
-  textArray(contract, "preconditions", "contract", findings, file, true);
+  const preconditions = textArray(contract, "preconditions", "contract", findings, file, true);
   textArray(contract, "postconditions", "contract", findings, file, true);
-  textArray(contract, "errors", "contract", findings, file, true);
+  const errors = textArray(contract, "errors", "contract", findings, file, true);
   textArray(contract, "edge_cases", "contract", findings, file, true);
-  textArray(contract, "freedom", "contract", findings, file, true);
+  const freedom = textArray(contract, "freedom", "contract", findings, file, true);
+  for (const [key, values] of [
+    ["preconditions", preconditions],
+    ["errors", errors],
+    ["freedom", freedom],
+  ]) {
+    if (values !== null && values.includes("none") && values.length > 1) {
+      findings.error(
+        "invalid-none",
+        file,
+        `contract/${key}`,
+        "The literal string 'none' may appear only as the sole value of this array.",
+      );
+    }
+  }
   if (properties.has("randomized")) requireText(contract, "randomness", "contract", file, findings);
   else if (Object.hasOwn(contract, "randomness")) {
-    stringValue(contract, "randomness", "contract", findings, file, false);
+    findings.error(
+      "forbidden-field",
+      file,
+      "contract/randomness",
+      "contract.randomness is permitted only when classification.properties includes 'randomized'.",
+    );
   }
   if (properties.has("approximate")) requireText(contract, "accuracy", "contract", file, findings);
   else if (Object.hasOwn(contract, "accuracy")) {
-    stringValue(contract, "accuracy", "contract", findings, file, false);
+    findings.error(
+      "forbidden-field",
+      file,
+      "contract/accuracy",
+      "contract.accuracy is permitted only when classification.properties includes 'approximate'.",
+    );
   }
   if (execution.some((value) => value === "concurrent" || value === "distributed" || value === "parallel")) {
     requireText(contract, "concurrency", "contract", file, findings);
@@ -817,6 +982,32 @@ function validateContract(root, file, findings, properties, execution) {
   else if (Object.hasOwn(contract, "persistence")) {
     stringValue(contract, "persistence", "contract", findings, file, false);
   }
+}
+
+function compareNumeric(left, right) {
+  if (typeof left === "bigint" && typeof right === "bigint") {
+    return left < right ? -1 : left > right ? 1 : 0;
+  }
+  if (typeof left === "number" && typeof right === "number") {
+    return left < right ? -1 : left > right ? 1 : 0;
+  }
+  const integer = typeof left === "bigint" ? left : right;
+  const real = typeof left === "number" ? left : right;
+  let comparison;
+  if (Number.isInteger(real)) {
+    const exact = BigInt(real);
+    comparison = integer < exact ? -1 : integer > exact ? 1 : 0;
+  } else {
+    const truncated = Math.trunc(real);
+    const exact = BigInt(truncated);
+    if (integer !== exact) comparison = integer < exact ? -1 : 1;
+    else comparison = real > truncated ? -1 : 1;
+  }
+  return typeof left === "bigint" ? comparison : -comparison;
+}
+
+function isSignedInt64(value) {
+  return typeof value === "bigint" && value >= MIN_LONG && value <= MAX_LONG;
 }
 
 function boundsValue(parameter, key, path, type, findings, file) {
@@ -832,9 +1023,19 @@ function boundsValue(parameter, key, path, type, findings, file) {
       );
       return null;
     }
-    return Number(raw);
+    if (!isSignedInt64(raw)) {
+      findings.error("out-of-range", file, `${path}/${key}`, "Integer bound exceeds signed 64-bit range.");
+      return null;
+    }
+    return raw;
   }
-  if (typeof raw === "bigint") return Number(raw);
+  if (typeof raw === "bigint") {
+    if (!isSignedInt64(raw)) {
+      findings.error("out-of-range", file, `${path}/${key}`, "Numeric bound exceeds signed 64-bit range.");
+      return null;
+    }
+    return raw;
+  }
   if (typeof raw === "number" && Number.isFinite(raw)) return raw;
   findings.error(
     "invalid-type",
@@ -864,29 +1065,39 @@ function validateParameterDefault(parameter, type, bounds, path, file, findings)
     );
     return;
   }
-  if (type !== "integer" && type !== "real") return;
-  const value = typeof raw === "number" ? raw : Number(raw);
-  if (
-    bounds.min !== null &&
-    (value < bounds.min || (bounds.minOpen && value === bounds.min))
-  ) {
-    findings.error(
-      "out-of-range",
-      file,
-      `${path}/default`,
-      "Default is below the permitted minimum.",
-    );
+  if (type === "integer" || type === "real") {
+    if (typeof raw === "bigint" && !isSignedInt64(raw)) {
+      findings.error(
+        "out-of-range",
+        file,
+        `${path}/default`,
+        "Default exceeds signed 64-bit range.",
+      );
+      return;
+    }
   }
-  if (
-    bounds.max !== null &&
-    (value > bounds.max || (bounds.maxOpen && value === bounds.max))
-  ) {
-    findings.error(
-      "out-of-range",
-      file,
-      `${path}/default`,
-      "Default exceeds the permitted maximum.",
-    );
+  if (type !== "integer" && type !== "real") return;
+  if (bounds.min !== null) {
+    const comparison = compareNumeric(raw, bounds.min);
+    if (comparison < 0 || (bounds.minOpen && comparison === 0)) {
+      findings.error(
+        "out-of-range",
+        file,
+        `${path}/default`,
+        "Default is below the permitted minimum.",
+      );
+    }
+  }
+  if (bounds.max !== null) {
+    const comparison = compareNumeric(raw, bounds.max);
+    if (comparison > 0 || (bounds.maxOpen && comparison === 0)) {
+      findings.error(
+        "out-of-range",
+        file,
+        `${path}/default`,
+        "Default exceeds the permitted maximum.",
+      );
+    }
   }
 }
 
@@ -934,18 +1145,60 @@ function validateParameters(root, file, findings) {
             ? boolValue(parameter, "max_open", path, findings, file, false) === true
             : false,
       };
-      if (bounds.minOpen && !Object.hasOwn(parameter, "min")) {
-        findings.error("missing-field", file, `${path}/min`, "min_open requires min.");
+      if (Object.hasOwn(parameter, "min_open") && !Object.hasOwn(parameter, "min")) {
+        findings.error(
+          "forbidden-field",
+          file,
+          `${path}/min_open`,
+          "min_open is allowed only with min.",
+        );
       }
-      if (bounds.maxOpen && !Object.hasOwn(parameter, "max")) {
-        findings.error("missing-field", file, `${path}/max`, "max_open requires max.");
+      if (Object.hasOwn(parameter, "max_open") && !Object.hasOwn(parameter, "max")) {
+        findings.error(
+          "forbidden-field",
+          file,
+          `${path}/max_open`,
+          "max_open is allowed only with max.",
+        );
       }
-      if (bounds.min !== null && bounds.max !== null) {
-        const empty =
-          bounds.min > bounds.max ||
-          (bounds.min === bounds.max && (bounds.minOpen || bounds.maxOpen));
-        if (empty) {
-          findings.error("empty-interval", file, path, "Parameter bounds describe an empty interval.");
+      if (type === "integer") {
+        let reliable = true;
+        let low = MIN_LONG;
+        let high = MAX_LONG;
+        if (Object.hasOwn(parameter, "min")) {
+          if (bounds.min === null) reliable = false;
+          else {
+            low = bounds.min;
+            if (bounds.minOpen) low += 1n;
+          }
+        }
+        if (Object.hasOwn(parameter, "max")) {
+          if (bounds.max === null) reliable = false;
+          else {
+            high = bounds.max;
+            if (bounds.maxOpen) high -= 1n;
+          }
+        }
+        if (reliable && low > high) {
+          findings.error(
+            "empty-interval",
+            file,
+            path,
+            "Parameter bounds describe an empty interval.",
+          );
+        }
+      } else if (bounds.min !== null && bounds.max !== null) {
+        const comparison = compareNumeric(bounds.min, bounds.max);
+        if (
+          comparison > 0 ||
+          (comparison === 0 && (bounds.minOpen || bounds.maxOpen))
+        ) {
+          findings.error(
+            "empty-interval",
+            file,
+            path,
+            "Parameter bounds describe an empty interval.",
+          );
         }
       }
       if (Object.hasOwn(parameter, "default")) {
@@ -1119,7 +1372,15 @@ function validateComplexityAndCosts(root, file, findings, operationIds) {
   const complexity = tableValue(root, "complexity", "", findings, file, true);
   if (complexity !== null) {
     checkKeys(complexity, "complexity", findings, file, complexityKeys, complexityKeys);
-    lineArray(complexity, "symbols", "complexity", findings, file, true);
+    const symbols = lineArray(complexity, "symbols", "complexity", findings, file, true);
+    if (symbols !== null && symbols.includes("constant") && symbols.length !== 1) {
+      findings.error(
+        "invalid-symbols",
+        file,
+        "complexity/symbols",
+        "The phrase 'constant' in symbols is reserved for a singleton array.",
+      );
+    }
     stringValue(complexity, "model", "complexity", findings, file, true);
     stringValue(complexity, "space", "complexity", findings, file, true);
     stringValue(complexity, "reason", "complexity", findings, file, true);
@@ -1298,7 +1559,13 @@ function numberValue(table, key, path, findings, file, required) {
     return null;
   }
   const raw = table[key];
-  if (typeof raw === "bigint") return Number(raw);
+  if (typeof raw === "bigint") {
+    if (!isSignedInt64(raw)) {
+      findings.error("out-of-range", file, `${path}/${key}`, `'${key}' exceeds signed 64-bit range.`);
+      return null;
+    }
+    return raw;
+  }
   if (typeof raw === "number" && Number.isFinite(raw)) return raw;
   findings.error(
     "invalid-type",
@@ -1311,13 +1578,13 @@ function numberValue(table, key, path, findings, file, required) {
 
 function checkMetricValue(metric, value, path, file, findings) {
   if (metric === null || value === null) return;
-  if (value < 0) {
+  if (compareNumeric(value, 0n) < 0) {
     findings.error("negative-observation", file, path, "Observation values must be nonnegative.");
   }
-  if (metric === "speedup" && value <= 0) {
+  if (metric === "speedup" && compareNumeric(value, 0n) <= 0) {
     findings.error("invalid-speedup", file, path, "Speedup must be positive.");
   }
-  if (metric === "error-rate" && value > 1) {
+  if (metric === "error-rate" && compareNumeric(value, 1n) > 0) {
     findings.error("invalid-error-rate", file, path, "Error fractions must lie in [0,1].");
   }
 }
@@ -1365,7 +1632,7 @@ function validateObservationRecord(observation, path, findings, file) {
     const high = numberValue(observation, "high", path, findings, file, false);
     checkMetricValue(metric, low, `${path}/low`, file, findings);
     checkMetricValue(metric, high, `${path}/high`, file, findings);
-    if (low !== null && high !== null && high < low) {
+    if (low !== null && high !== null && compareNumeric(high, low) < 0) {
       findings.error(
         "reversed-interval",
         file,
@@ -1677,14 +1944,16 @@ function validateChecksAndCases(
     );
   }
   if (
-    execution.some((value) => value === "concurrent" || value === "distributed") &&
+    execution.some(
+      (value) => value === "concurrent" || value === "distributed" || value === "parallel",
+    ) &&
     !kinds.has("concurrency")
   ) {
     findings.error(
       "missing-concurrency-check",
       file,
       "checks",
-      "Concurrent or distributed methods require a concurrency check.",
+      "Concurrent, distributed or parallel methods require a concurrency check.",
     );
   }
 }
@@ -1732,6 +2001,14 @@ function validateSources(root, file, findings, referenced) {
 function validateReviews(root, file, findings, identity) {
   const records = recordArray(root, "reviews", "", findings, file, false);
   const ids = new Set();
+  const allChecks = Array.isArray(root.checks)
+    ? new Set(
+        root.checks
+          .filter(isTomlTable)
+          .map((check) => (typeof check.id === "string" ? check.id : null))
+          .filter((id) => id !== null),
+      )
+    : new Set();
   let passingEditorialIndependent = 0;
   const passingReproductions = [];
   let anyFailed = false;
@@ -1773,6 +2050,16 @@ function validateReviews(root, file, findings, identity) {
       const implementation = stringValue(review, "implementation", path, findings, file, true, true);
       stringValue(review, "language", path, findings, file, true, true);
       const checkRefs = idArray(review, "checks", path, findings, file, true) ?? [];
+      for (const checkRef of checkRefs) {
+        if (!allChecks.has(checkRef)) {
+          findings.error(
+            "unresolved-reference",
+            file,
+            `${path}/checks`,
+            `Unknown check '${checkRef}'.`,
+          );
+        }
+      }
       if (result === "pass" && reviewer !== null && implementation !== null) {
         passingReproductions.push({
           reviewer,
@@ -1815,14 +2102,6 @@ function validateReviews(root, file, findings, identity) {
       );
     }
     if (identity.status === "reproduced") {
-      const allChecks = Array.isArray(root.checks)
-        ? new Set(
-            root.checks
-              .filter(isTomlTable)
-              .map((check) => (typeof check.id === "string" ? check.id : null))
-              .filter((id) => id !== null),
-          )
-        : new Set();
       const complete = passingReproductions.filter((reproduction) =>
         [...allChecks].every((check) => reproduction.checks.has(check)),
       );

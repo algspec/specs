@@ -1,0 +1,421 @@
+[spec]
+format = "1.2"
+format_url = "https://algspec.org/formats/1.2/"
+id = "monotonic-deque"
+version = "1.0.1"
+canonical_url = "https://algspec.org/specs/monotonic-deque-1.0.1.toml"
+title = "Monotonic Deque"
+summary = "Compute sliding minimums, maximums or both in one pass. Keep only candidates that can win a future window, with explicit rules for equal values. Each index enters and leaves each deque at most once, giving linear total work."
+status = "draft"
+language = "en"
+updated = "2026-12-30"
+change = "Migrate to format 1.2. Add discovery metadata, link the sliding argmax specialization and alternative range-maximum structures, and clarify parameter-dependent position output in selection advice. Behavior, evidence and cases are unchanged."
+authors = ["AlgSpec contributors"]
+license = "CC0-1.0"
+origin = "The standard indexed monotonic queue specialized to fixed-width trailing windows. This entry generalizes the AlgSpec 1.1 sliding-argmax-deque example with both extrema, selectable ties, partial prefixes, explicit numeric ordering and a fixed-capacity circular buffer."
+
+[classification]
+kind = "algorithm"
+domains = ["signal-processing", "analytics", "stream-processing"]
+tasks = ["sliding-window-minimum", "sliding-window-maximum", "argmin", "argmax"]
+techniques = ["monotonic-queue", "dominance-pruning", "circular-buffer"]
+inputs = ["ordered-sequence", "numeric-stream"]
+access = ["streaming", "sequential"]
+execution = ["serial"]
+properties = ["deterministic", "exact", "online", "incremental", "mutable"]
+aliases = ["Monotonic queue", "Sliding window extrema", "Sliding argmin and argmax"]
+tags = ["rolling-window", "time-series", "amortized-analysis"]
+resources = ["cpu", "memory", "latency"]
+maturity = "established"
+
+[discovery]
+problems = ["Track the minimum or maximum of every trailing window in one pass", "Compute rolling extrema for sensor streams or time series without rescanning", "Find the index of each window minimum or maximum with deterministic tie handling"]
+search_terms = ["sliding window min max", "monotonic queue algorithm", "rolling maximum stream", "deque sliding window extrema", "online moving window minimum"]
+common_applications = ["Sensor and time-series monitoring", "Rolling extrema in signal processing", "Streaming analytics over fixed windows", "Image row or column filters"]
+
+[assessment]
+applications = [
+  "Report the peak value and its original sample number for every trailing sensor window.",
+  "Track a rolling high and low over a fixed number of observations without retaining a searchable history.",
+  "Apply a one-dimensional minimum or maximum filter to each row of a sampled signal or image."
+]
+avoid = [
+  "Arbitrary interval queries or windows whose left endpoint can move backward. Discarded candidates cannot be recovered.",
+  "Applications requiring a fixed small worst-case time per arrival. A single input can remove nearly every live candidate.",
+  "A single extremum over one short sequence, where a direct scan needs less setup."
+]
+strengths = [
+  "The total number of deque updates grows linearly with input length, independent of window width.",
+  "A preallocated buffer gives bounded storage and avoids allocation during successful updates.",
+  "The front record supplies the value and its winning position, including deterministic ties."
+]
+drawbacks = [
+  "A monotone run or an equal plateau can occupy every slot.",
+  "Dominance removal loses information needed for medians, arbitrary deletions or later increases in width.",
+  "Two independent buffers are needed by this implementation when both extrema are requested."
+]
+implementation = "moderate"
+difficulty_reason = "Expiration order, full-buffer wraparound and strict versus inclusive comparisons interact. A wrong tie test can return correct values with incorrect indices."
+failure_modes = [
+  "Appending before expiration can overwrite a live candidate in a full ring.",
+  "Discarding equals under earliest ties selects the wrong occurrence on a plateau.",
+  "Unsigned subtraction before the first complete window can expire the entire deque.",
+  "Ordinary floating-point comparisons with NaN can break the ordering invariant."
+]
+supersession = "unknown"
+selection_advice = "Use the deque for consecutive trailing windows when aggregate throughput matters. Test a direct scan for very small widths. Consider an indexed heap if bounded logarithmic update work matters more than total work. Choose index or pair output when winning positions are needed."
+
+[[relations]]
+kind = "alternative"
+target = "Naive sliding-window scan"
+reason = "A scan uses no candidate structure when the sequence is already available. It repeats up to w-1 comparisons per extremum per full window. The deque reuses survivors from the preceding window."
+sources = ["queue-method"]
+
+[[relations]]
+kind = "alternative"
+target = "Indexed binary heap"
+reason = "A heap with handles can delete an expired index and insert the new one in O(log w) worst-case time with O(w) storage. A heap that removes stale entries only at the root can retain O(n) buried entries."
+
+[[relations]]
+kind = "generalization-of"
+target = "Earliest sliding maximum with a monotonic deque"
+entry = "sliding-argmax-deque"
+reason = "Extends the fixed-width earliest-maximum procedure with minima, selectable tie handling, prefix output, explicit NaN policy and a circular buffer."
+
+[[relations]]
+kind = "alternative"
+target = "Sparse table range minimum query"
+reason = "A sparse table answers arbitrary interval queries on a fixed array after preprocessing, while the deque handles streaming fixed-width windows in one pass with O(w) live storage."
+
+[contract]
+inputs = "Initialize a positive integer width w and fixed settings. Then push one value at a time from a single ordered domain. The first accepted sample has absolute index 0. A finite array is processed by pushing its elements in order. Width counts observations, regardless of elapsed time."
+outputs = "Initialization returns an empty processor. Each push returns either no result or one result for the trailing window ending at that sample. Select the minimum, maximum or both in minimum-then-maximum order. Each winner is projected to its original value, its absolute index or the pair [index,value]. In both mode return an ordered pair of projections even when the winners coincide."
+preconditions = [
+  "Use an immutable value domain with a consistent, side-effect-free total preorder. The comparison must finish without failure for every accepted pair.",
+  "Keep the configuration fixed for the stream and serialize pushes. Preserve a stable copy or immutable reference to every live candidate."
+]
+postconditions = [
+  "After n successful pushes complete mode has emitted max(0,n-w+1) results and prefix mode has emitted n. Emission order follows increasing window end.",
+  "The chosen index lies in the reported window. Among comparator-equivalent winners the smallest index wins under earliest and the largest under latest.",
+  "Batch boundaries have no effect when state is carried forward. Ending the stream produces no extra results. Input data remain unchanged."
+]
+errors = [
+  "Reject a nonintegral or nonpositive width as invalid-width before consuming input. Reject an unknown policy as invalid-config. Report size-overflow for unrepresentable buffer sizes and allocation-failure for insufficient storage. Publish no partial processor.",
+  "Reject a value outside the configured domain as invalid-value. Under the reject policy reject NaN as nan-input. A rejected sample consumes no index, changes no deque and emits nothing.",
+  "After processing index 18446744073709551615, reject subsequent pushes as index-overflow before examining the value. Never wrap an absolute stream index."
+]
+edge_cases = [
+  "An empty stream emits nothing. If w exceeds the final length, complete mode emits nothing and prefix mode emits a result for each nonempty prefix.",
+  "For w = 1 each input is both winners. There is no padding and no trailing sequence of shrinking windows.",
+  "Positive and negative zero compare equal. Return the actual winning sample, preserving its zero sign. Infinities follow the extended real order.",
+  "With nan-first all NaNs compare equal and below every number. With nan-last they compare equal and above every number. An all-NaN window under either accepting policy resolves by index."
+]
+freedom = [
+  "Use a ring of records for a stream or store indices alone if immutable random access to every live value remains available.",
+  "Use any equivalent result encoding that distinguishes no result from a valid value. Preserve absolute indices and tie semantics."
+]
+
+[[parameters]]
+id = "width"
+type = "integer"
+min = 1
+meaning = "w, the maximum number of observations in a window. The caller must supply it."
+guidance = "Budget w candidate records for each requested extremum even when most inputs leave fewer survivors."
+
+[[parameters]]
+id = "extrema"
+type = "choice"
+choices = ["minimum", "maximum", "both"]
+default = "maximum"
+meaning = "Which winners to maintain. Both uses two deques updated at the same absolute index."
+
+[[parameters]]
+id = "ties"
+type = "choice"
+choices = ["earliest", "latest"]
+default = "earliest"
+meaning = "Which occurrence to retain among equivalent extrema. Applies to both deques."
+
+[[parameters]]
+id = "windows"
+type = "choice"
+choices = ["complete", "prefix"]
+default = "complete"
+meaning = "Complete waits for w observations. Prefix also emits the initial shorter trailing windows."
+
+[[parameters]]
+id = "output"
+type = "choice"
+choices = ["value", "index", "pair"]
+default = "pair"
+meaning = "Select the stored value, absolute index or both for each requested winner."
+
+[[parameters]]
+id = "nan-policy"
+type = "choice"
+choices = ["reject", "nan-first", "nan-last"]
+default = "reject"
+meaning = "Policy for floating-point NaNs. It has no effect on domains without NaN."
+guidance = "Test for NaN before ordinary comparison. An accepting policy orders NaNs consistently for both extrema. It does not skip NaNs."
+
+[method]
+state = """
+Store width w, the settings, an unsigned 64-bit next index initially 0 and an exhausted flag initially false. For each selected extremum allocate a ring Q of exactly w records (absolute index, value). Initialize head, tail and count to zero. Head is the first live slot and tail is the next insertion slot. Count distinguishes full from empty when head equals tail. Unused slots need no initial data if reads are restricted to live slots.
+
+Define cmp(a,b) to return -1, 0 or 1 according as a precedes, is equivalent to or follows b in the configured order. Do not implement comparison by subtracting values. For floating point handle NaNs as specified, then use numerical order with signed zeros equivalent.
+"""
+steps = """
+1. Initialize. Validate width and policies. Check allocation sizes before multiplying record size by width or number of rings. Allocate all needed storage before accepting input. Finite processing uses exactly the same initialization and push operations as a stream.
+
+2. Push x. Check index exhaustion, then validate x before changing any state. Set i = next. Compute left = i-(w-1) if i >= w-1, otherwise 0. Use a common unsigned type for the validated width offsets and absolute indices. The active interval is [left,i], inclusive.
+
+3. Update each selected ring independently at the same i using the following circular-buffer pseudocode. The conditional expressions evaluate only the selected arm. Dec and inc operate on physical slots, never on absolute positions.
+
+    inc(s) = 0 if s == w-1 else s+1
+    dec(s) = w-1 if s == 0 else s-1
+
+    while count > 0 and Q[head].index < left:
+        release Q[head]
+        head = inc(head)
+        count = count-1
+
+    while count > 0:
+        last = dec(tail)
+        c = cmp(Q[last].value, x)
+        better = (c > 0) if tracking minimum else (c < 0)
+        if not (better or (c == 0 and ties == latest)):
+            break
+        release Q[last]
+        tail = last
+        count = count-1
+
+    assert count < w
+    Q[tail] = (i,x)
+    tail = inc(tail)
+    count = count+1
+
+Here release only clears a discarded slot's ownership, if any. For a minimum, pop larger values under earliest ties and larger or equal values under latest ties. For a maximum, pop smaller values under earliest ties and smaller or equal values under latest ties.
+
+4. After all rings have been updated, set exhausted = true if i is the maximum unsigned 64-bit integer. Otherwise set next = i+1. Emit nothing if windows is complete and i < w-1. In every other case take Q[head] from each selected ring, apply the requested projection and return one result. Do not remove the winning record merely because it was emitted.
+"""
+correctness = """
+Positions enter in increasing order. Expired positions form a prefix and cannot appear in any later window. After expiration at most w-1 older positions remain, so one insertion fits even when w = 1.
+
+Suppose a new value strictly improves on a back candidate. Every future trailing window containing that older position also contains the newer position until the older one expires. The older value can never win again. Equality gives the same dominance only under latest ties. With earliest ties the older occurrence must survive and the newer one can win after it expires. If a dominating record is itself removed, its replacement dominates transitively and expires no earlier. The surviving records are therefore ordered from best to worst, with the required tie order, and the front is the correct winner.
+
+For one deque each successful push appends one index. A removal at either end is permanent. Across n pushes there are n appends and at most n removals. Each successful back comparison removes one index and each push has at most one final unsuccessful back comparison. Thus fewer than 2n value comparisons suffice for n > 0 per deque. Expiration also costs linear total work. Two deques multiply the bound by a constant. One arrival can still remove w-1 older candidates.
+"""
+pitfalls = [
+  "Expire indices strictly below left. Expiring the left endpoint itself shortens the window by one.",
+  "Compute w-1 only after validating w. Avoid i+1 >= w as a readiness test when i can be the largest representable index.",
+  "A capacity-w ring with only head and tail and no occupancy information cannot represent both empty and full unambiguously.",
+  "Preserve the sign and payload of the selected sample when comparator-equivalent values differ in representation.",
+  "Treating near-equality under a fixed epsilon as equivalence can break transitivity. Quantize to a consistent ordered domain first if required."
+]
+optimizations = [
+  "For immutable arrays retain indices alone and read values from the source. Streaming input normally needs the values in the ring.",
+  "With fixed settings specialize the back comparison and output projection outside the hot loop. Keep the same strictness on ties.",
+  "Use a bit mask for circular slot arithmetic only when the physical capacity is a power of two and unsigned arithmetic is defined. The conditional increment and decrement work for every positive capacity."
+]
+implementation_notes = [
+  "A slot type must represent positions 0 through w-1. The count type must also represent w. Avoid forming head+count when a wraparound sum can overflow.",
+  "For reference-bearing records clear removed slots to avoid retaining expired objects. Ensure the published result remains valid after the next overwrite.",
+  "For an indefinite stream requiring indices beyond the stated limit, define a wider external index contract before processing. Resetting the index inside a live window would invalidate expiration and reported positions."
+]
+example = """
+For input [5,5,2,6,6,1], w = 3 and earliest maximums, the live candidate indices after successive pushes are [0], [0,1], [0,1,2], [3], [3,4], [3,4,5]. At i = 3 the first 5 expires before 6 removes the remaining 2 and 5. Complete windows emit [0,5], [3,6], [3,6], [3,6]. Latest ties instead emit [1,5], [3,6], [4,6], [4,6]. Values alone would hide the difference.
+"""
+
+[[invariants]]
+id = "positions"
+statement = "Live indices increase strictly from front to back and lie in the current trailing interval. After a push the back index is i."
+when = "After each ring update."
+
+[[invariants]]
+id = "values"
+statement = "Minimum candidates are nondecreasing in value and maximum candidates nonincreasing. Under latest ties both orders are strict."
+when = "After each ring update."
+
+[[invariants]]
+id = "coverage"
+statement = "Every omitted active position has a later surviving candidate that strictly improves its value or wins an allowed latest tie. The front is the required extremum with its selected occurrence."
+when = "After appending the new position and before emission."
+
+[[invariants]]
+id = "ring"
+statement = "Head and tail are in [0,w), count is in [0,w], and tail equals (head+count) modulo w in mathematical integers. Exactly count consecutive circular slots starting at head are live."
+when = "At initialization and after each completed pop or append."
+
+[[operations]]
+id = "initialize"
+behavior = "Validate the settings and allocate one or two empty capacity-w rings according to step 1."
+invariants = ["ring"]
+
+[[operations]]
+id = "push"
+behavior = "Consume one observation using steps 2–4 and return no result or the requested projections. Repeating push implements batch processing."
+invariants = ["positions", "values", "coverage", "ring"]
+
+[complexity]
+symbols = ["n = accepted observations", "w = positive window width", "d = number of maintained extrema, either 1 or 2"]
+model = "Word RAM with constant-cost comparisons, fixed-size observations or stable handles, and constant-cost output delivery. Count initialization separately. A materialized output array is caller storage."
+space = "Theta(d*w) reserved candidate records and O(d) control words. At most d*min(n,w) records are live. Updates use O(1) additional space. Retaining every result adds O(d*n) space."
+reason = "Charging each permanent removal to its unique insertion bounds processing by Theta(d*n) after initialization. Eager buffer initialization adds O(d*w). For a finite stream with w much larger than n, explicitly initializing all w slots can dominate the scan."
+
+[[costs]]
+operation = "initialize"
+worst = "O(1+d*w) for eager allocation and initialization under the stated memory model"
+typical = "Setting control fields is constant work per ring. Zero-filled buffers can incur page initialization immediately or on first access."
+auxiliary = "O(1) beyond the allocated ring storage."
+
+[[costs]]
+operation = "push"
+worst = "Theta(d*w) as a worst-case bound for d in {1,2}"
+best = "Theta(d)"
+typical = "Runs of progressively better samples often leave one candidate. A long run of worsening samples can fill a ring and make the next improvement expensive."
+amortized = "Theta(d) per successful push over any sequence starting empty. Total after initialization is Theta(n) for either supported choice of d."
+auxiliary = "O(1) beyond the existing rings and returned result."
+
+[[performance]]
+id = "buffer-capacity"
+operation = "initialize"
+basis = "analytical"
+workload = "Initialize both extrema at width 4096 for a stream of binary64 samples with unsigned 64-bit absolute indices."
+environment = "One CPU thread, 16-byte records in contiguous arrays with 64-byte cache lines."
+expectation = "Two rings reserve 131072 bytes, or 128 KiB. Eager zeroing writes that payload once. Maintaining one extremum halves it."
+bottlenecks = ["Allocation latency", "First access to newly allocated pages"]
+sensitivity = "Doubling width doubles reserved storage. An immutable source permits index-only slots, reducing the two rings to 64 KiB."
+comparison = "A scan over an existing array needs no ring. A streaming scanner must retain outgoing samples or equivalent history to revisit each window."
+evidence = "2*4096*16 = 131072 bytes, excluding control fields and allocator metadata."
+limitations = "The calculation predicts capacity only. Runtime object layout, allocator and page policy affect physical memory use."
+
+[[performance]]
+id = "wide-windows"
+operation = "push"
+basis = "analytical"
+workload = "One million finite integer samples, complete width-1024 maximums, earliest ties and a count-only consumer of emitted records."
+environment = "Single core with a warm 16 KiB candidate ring, constant-time integer comparison and no per-update allocation."
+expectation = "The deque performs fewer than 2000000 value comparisons and emits 998977 results. Candidate records can be reused throughout the scan."
+bottlenecks = ["Data-dependent back removal", "Comparator latency", "Output consumption"]
+sensitivity = "For a very small width a vectorized direct scan may have lower overhead. Random inputs can make the removal loop difficult to predict."
+comparison = "A direct maximum scan starting from the first sample takes 998977*1023 = 1021953471 comparisons. An indexed heap handles at most 1024 live samples with logarithmic update work."
+evidence = "Each of 1000000 indices is inserted once and removed at most once. Each insertion adds at most one failed back comparison. A scan repeats w-1 comparisons for each full window."
+limitations = "Value comparisons exclude index tests, memory accesses and branches. Their ratio is not a runtime speedup."
+
+[[performance]]
+id = "latency-spike"
+operation = "push"
+basis = "analytical"
+workload = "Track one maximum at width 4096. Receive 4096 equal values followed by one strictly larger sample."
+environment = "Single-threaded preallocated ring with fixed-size values. Consider the update receiving the larger sample."
+expectation = "Earliest ties retain all 4096 equal positions. The next push expires one front and removes 4095 backs. Latest ties retain only the most recent equal position, so that push removes just one back."
+bottlenecks = ["Sequential back removals", "Clearing reference-bearing slots"]
+sensitivity = "A strictly descending run followed by a new maximum produces the long removal loop under both tie policies."
+comparison = "An indexed heap bounds the work of expiry and insertion by O(log w) per update. A naive scan examines a whole window on every complete output."
+evidence = "The strict back test preserves the entire plateau. The inclusive test removes its previous winner at every equal arrival."
+limitations = "A worst-case sequence illustrates individual update latency. It does not change the aggregate linear bound."
+
+[[checks]]
+id = "examples"
+operations = ["initialize", "push"]
+kind = "example"
+invariants = ["positions", "values", "coverage", "ring"]
+procedure = "Use the stated defaults for omitted settings. Initialize with width w and process x in order. Return only emitted results. A test-only string NaN denotes a floating-point NaN. For an error case stop at the first error."
+acceptance = "All projected values and indices match in order, treating a NaN result as the fixture string NaN. Errors match the named category."
+cases = ["invalid", "empty", "early", "late", "minimum", "both", "prefix", "oversized", "singleton", "nan-rejected", "nan-ordered"]
+
+[[cases]]
+id = "invalid"
+operation = "initialize"
+input = '{"w":0,"x":[1]}'
+error = "invalid-width"
+
+[[cases]]
+id = "empty"
+operation = "push"
+input = '{"w":2,"x":[]}'
+expected = '[]'
+
+[[cases]]
+id = "early"
+operation = "push"
+input = '{"w":3,"x":[5,5,2,6,6,1]}'
+expected = '[[0,5],[3,6],[3,6],[3,6]]'
+
+[[cases]]
+id = "late"
+operation = "push"
+input = '{"w":3,"ties":"latest","x":[5,5,2,6,6,1]}'
+expected = '[[1,5],[3,6],[4,6],[4,6]]'
+
+[[cases]]
+id = "minimum"
+operation = "push"
+input = '{"w":3,"extrema":"minimum","output":"index","x":[4,2,2,5,3,1]}'
+expected = '[1,1,2,5]'
+
+[[cases]]
+id = "both"
+operation = "push"
+input = '{"w":3,"extrema":"both","x":[4,2,2,5,3,1]}'
+expected = '[[[1,2],[0,4]],[[1,2],[3,5]],[[2,2],[3,5]],[[5,1],[3,5]]]'
+
+[[cases]]
+id = "prefix"
+operation = "push"
+input = '{"w":5,"windows":"prefix","extrema":"both","output":"value","x":[3,1,4]}'
+expected = '[[3,3],[1,3],[1,4]]'
+
+[[cases]]
+id = "oversized"
+operation = "push"
+input = '{"w":5,"x":[3,1,4]}'
+expected = '[]'
+
+[[cases]]
+id = "singleton"
+operation = "push"
+input = '{"w":1,"x":[5,-2,5]}'
+expected = '[[0,5],[1,-2],[2,5]]'
+
+[[cases]]
+id = "nan-rejected"
+operation = "push"
+input = '{"w":2,"x":[3,"NaN"]}'
+error = "nan-input"
+
+[[cases]]
+id = "nan-ordered"
+operation = "push"
+input = '{"w":2,"nan-policy":"nan-last","extrema":"both","x":["NaN",2,"NaN","NaN"]}'
+expected = '[[[1,2],[0,"NaN"]],[[1,2],[2,"NaN"]],[[2,"NaN"],[2,"NaN"]]]'
+
+[[checks]]
+id = "direct-oracle"
+operations = ["initialize", "push"]
+kind = "differential"
+invariants = ["positions", "values", "coverage", "ring"]
+procedure = "Enumerate every sequence of length 0 through 7 over {-1,0,1}. For each width 1 through 8, both tie policies and each extremum, compare all prefix results against a direct scan. Compare complete results by suppressing the first w-1 positions. Pair the two individual streams to check both mode."
+acceptance = "Every value and absolute index agrees with the direct scan. Ring occupancy never exceeds w. Complete mode produces max(0,n-w+1) results. No stale slot is read."
+
+[[checks]]
+id = "wraparound"
+operations = ["initialize", "push"]
+kind = "property"
+invariants = ["positions", "ring"]
+procedure = "For widths 1, 3, 7 and 16, track both extrema with earliest ties for 10*w equal samples followed by one higher and one lower value. Feed once as one stream and again in chunks of lengths 1, w and 2 repeated until exhausted. Instrument appends, front removals, back removals and value comparisons per ring."
+acceptance = "Chunked and uninterrupted outputs coincide. A full ring on the plateau always selects the oldest live index. Per ring there are n appends, at most n removals and fewer than 2*n back value comparisons."
+
+[[checks]]
+id = "numeric-boundaries"
+operations = ["push"]
+kind = "numerical"
+procedure = "At width 2 push negative zero, positive zero and positive infinity with both extrema under each tie policy. Separately insert a rejected NaN between two finite samples. For overflow tests inject an empty width-1 processor at next = 18446744073709551615 with exhausted false."
+acceptance = "The first complete zero window returns the first zero sign under earliest and the second under latest. Positive infinity wins the next maximum. A rejected NaN leaves the finite samples at positions 0 and 1. The final representable index is emitted once, after which further pushes fail as index-overflow without mutation."
+
+[[sources]]
+id = "queue-method"
+kind = "article"
+title = "Minimum Stack / Minimum Queue"
+locator = "https://cp-algorithms.com/data_structures/stack_queue_modification.html"
+note = "Queue modification method 2 describes indexed candidates. The fixed-length subarray application gives the linear-time sliding minimum."

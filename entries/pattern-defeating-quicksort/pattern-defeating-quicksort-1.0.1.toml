@@ -1,0 +1,394 @@
+[spec]
+format = "1.2"
+format_url = "https://algspec.org/formats/1.2/"
+id = "pattern-defeating-quicksort"
+version = "1.0.1"
+canonical_url = "https://algspec.org/specs/pattern-defeating-quicksort-1.0.1.toml"
+title = "Pattern-Defeating Quicksort"
+summary = "Sort a mutable sequence in place using sampled pivots, duplicate elimination and bounded insertion passes. Deterministic swaps disrupt poor pivot patterns. A per-path budget of bad splits triggers heapsort to guarantee O(n log n) worst-case work."
+status = "draft"
+language = "en"
+updated = "2026-12-30"
+change = "Migrate to format 1.2. Add discovery metadata and compare with radix sorting while preserving the partition, fallback and comparison-count profile."
+authors = ["AlgSpec contributors"]
+license = "CC0-1.0"
+origin = "Based on Orson Peters's PDQsort paper and reference implementation. This reproducible profile uses guarded scans, a fixed three-comparison sorting network, an exact eight-swap repair limit and smaller-side recursion. The optional two-pass block kernel prioritizes clarity. Comparison counts apply to this profile."
+
+[classification]
+kind = "algorithm"
+domains = ["general-purpose-computing", "data-processing"]
+tasks = ["comparison-sorting", "in-place-sorting"]
+techniques = ["quicksort", "pivot-sampling", "pattern-breaking", "introspective-sorting", "block-partitioning"]
+inputs = ["random-access-sequence"]
+access = ["random-access", "in-memory"]
+execution = ["serial"]
+properties = ["deterministic", "exact", "offline", "unstable", "in-place", "adaptive"]
+aliases = ["PDQsort", "pdqsort", "Pattern Defeating Quicksort"]
+tags = ["hybrid-sort", "duplicate-keys", "branchless-partitioning"]
+resources = ["cpu", "memory", "latency"]
+maturity = "established"
+
+[discovery]
+problems = ["Sort an array in place with strong worst-case guarantees and few extra buffers", "Handle arrays containing many duplicate or nearly sorted keys efficiently", "Choose a deterministic comparison sort that resists adversarial input patterns"]
+search_terms = ["fast in place sort", "quicksort with heapsort fallback", "pdqsort algorithm", "unstable comparison sort", "sort duplicate keys efficiently"]
+common_applications = ["Standard library sorting routines", "In-memory record and key sorting", "Sorting structured or partially ordered data", "Performance critical data processing pipelines"]
+
+[assessment]
+applications = [
+  "Sort contiguous records by a cheap key when the relative order of equal records is unimportant.",
+  "Process a changing mix of random, nearly ordered and repeated-value arrays with one comparison sort.",
+  "Bound worst-case comparison work when deterministic sampling can encounter structured inputs."
+]
+avoid = [
+  "Equal keys must retain their input order. Use a stable sort or include original position in the ordering.",
+  "Records are accessible only through a forward iterator or the sequence is too large for random access in memory.",
+  "A fixed-width integer workload justifies comparing a radix sort that can use additional memory."
+]
+strengths = [
+  "The algorithm limits bad splits without charging every balanced partition against the fallback budget.",
+  "A partition that needs no cross-swaps can finish after two short insertion probes.",
+  "A known predecessor enables removal of an entire pivot-equivalence class without a three-way comparator."
+]
+drawbacks = [
+  "Swapping sampled and partitioned records can reorder equal keys.",
+  "A failed repair or pattern-breaking attempt spends work without guaranteeing a better next split.",
+  "The optional block path consumes scratch space and can perform more comparisons than a scalar scan."
+]
+implementation = "hard"
+difficulty_reason = "The predecessor bound must survive recursion, pattern swaps and equal-key elimination. Independent child budgets and safe block tails are essential to the worst-case guarantee and correctness."
+failure_modes = [
+  "Testing the predecessor at the start of the original sequence reads outside the range.",
+  "Treating a no-swap partition as sorted can leave disorder within either side.",
+  "Resetting the bad-split budget on each child can remove the worst-case protection.",
+  "Dropping unpaired block offsets leaves records on the wrong side of the pivot."
+]
+supersession = "unknown"
+selection_advice = "Compare against the platform sort using real record sizes, key extraction and input patterns. Prefer indirect sorting of indices when moving large records dominates comparisons."
+
+[[relations]]
+kind = "variant-of"
+target = "Quicksort"
+reason = "Adds deterministic pattern disruption, equal-key elimination, partial insertion sorting and a bounded fallback to comparison partitioning."
+sources = ["paper", "reference"]
+
+[[relations]]
+kind = "alternative"
+target = "Introsort"
+reason = "A conventional introsort limits total partition depth. This profile charges only sufficiently unbalanced ordinary partitions. Both use heapsort to cap worst-case work."
+
+[[relations]]
+kind = "alternative"
+target = "Timsort"
+reason = "A stable run-merging sort can exploit long natural runs and preserve ties. PDQsort uses limited scratch space and does not merge arbitrary runs."
+
+[[relations]]
+kind = "uses"
+target = "Heapsort"
+reason = "An in-place max-heap sorts the entire active range when the remaining bad-split allowance reaches zero."
+
+[[relations]]
+kind = "alternative"
+target = "Radix sort"
+reason = "Radix sort can beat comparison sorting on fixed-width integer keys using extra passes or memory. PDQsort compares arbitrary keys in place."
+
+[contract]
+inputs = "A mutable random-access range A[0,n) of movable records and a Boolean comparator less(x,y). The comparator defines a strict weak ordering. Define x equivalent to y exactly when neither less(x,y) nor less(y,x) holds."
+outputs = "Sort the supplied range in place. No separate array is returned. Equivalent records may exchange positions. No ordering of equivalent identities is promised."
+preconditions = [
+  "The comparator is irreflexive, asymmetric and transitive, with transitive equivalence. It is deterministic, does not mutate records and remains consistent throughout the call.",
+  "Comparison, access and swapping complete without throwing or invalidating live records. The caller provides exclusive mutable access.",
+  "If NaNs are possible, define a consistent order before sorting, for example all NaNs equivalent and after all numbers. Ordinary floating-point less-than on a mixture of NaNs and numbers can violate the equivalence requirement."
+]
+postconditions = [
+  "For every i < j in the range, less(A[j],A[i]) is false.",
+  "Every original record identity occurs with its original multiplicity and payload. Nothing outside the range is modified."
+]
+errors = [
+  "Reject malformed or unrepresentable ranges as invalid-range before mutation. Check address arithmetic and reserve any required scratch storage before sorting.",
+  "If required storage cannot be obtained, return allocation-failure before mutation. A scalar kernel may be selected before starting if optional block storage is unavailable.",
+  "Violation of the comparator preconditions invalidates the ordering guarantee. Detecting all such violations is outside this algorithm."
+]
+edge_cases = [
+  "Return immediately for n = 0 or 1 before computing a logarithm or accessing a pivot.",
+  "Lengths below 24 use insertion sort. Exactly 24 enters partitioning. Exactly 128 uses median-of-three. The ninther begins at 129.",
+  "A child of size exactly floor(m/8) does not by itself indicate a bad split.",
+  "For a large all-equivalent range the first ordinary partition has an empty left side. Its right child can eliminate all remaining equivalents using the predecessor."
+]
+freedom = [
+  "Use the scalar partition or the equivalent block kernel. Both must preserve the pivot predicate and valid predecessor bounds.",
+  "A swap may use moves or exchanges. Adjacent shifts may replace adjacent swaps when they preserve the specified comparison order, move budget and complete records.",
+  "Fixed constants in this entry define the reproducible profile. Retuning them defines a performance variant and requires repeating the comparison-count checks."
+]
+
+[method]
+state = """
+Use half-open ranges [lo,hi) with offsets relative to the original range. Set m = hi-lo. For n >= 2 initialize the bad-split allowance d = floor(log2(n)) once using integer bit width. Each active range carries its own remaining d. If lo > 0, A[lo-1] is a known lower bound for every record in this range. This condition is established by the recursion and never requires reading before the original range.
+
+The profile fixes the insertion cutoff at 24, ninther cutoff at 128, partial insertion budget at 8 adjacent swaps per child and optional block capacity at 64 indices per side. Active frames contain only bounds and budget plus constant local state.
+"""
+steps = """
+1. Small ranges. If m < 24 run guarded insertion sort and return. For each i from lo+1 through hi-1 set j = i. While j > lo and less(A[j],A[j-1]), swap these neighbors and decrement j. Empty and singleton ranges do no comparisons.
+
+2. Pivot. Set c = lo + floor(m/2). Define sort3(i,j,k) by compare-exchanging the ordered pairs (i,j), (j,k), (i,j) in order. For a pair (u,v) swap only when less(A[v],A[u]). Perform all three tests. For m <= 128 call sort3(c,lo,hi-1), placing the median at lo. For m > 128 call, in order,
+
+    sort3(lo,   c,   hi-1)
+    sort3(lo+1, c-1, hi-2)
+    sort3(lo+2, c+1, hi-3)
+    sort3(c-1, c, c+1)
+    swap(lo,c)
+
+The last median is Tukey's ninther. Keep pivot x at A[lo] until final placement.
+
+3. Choose the partition predicate. In ordinary mode left(y) = less(y,x). If lo > 0 and less(A[lo-1],x) is false, take the equivalent-pivot path instead and use left(y) = not less(x,y). The known lower bound makes every record satisfying this second predicate equivalent to x.
+
+4. Guarded partition. Set i = lo+1, j = hi-1 and clean = true. Evaluate bounds before dereferencing. Repeat the following.
+
+    while i <= j and left(A[i]): increment i
+    while i <= j and not left(A[j]): decrement j
+    if i > j: stop
+    swap(i,j)
+    clean = false
+    increment i and decrement j
+
+Set p = j and swap(lo,p). Sampling and final pivot placement do not affect clean. The two children are [lo,p) and [p+1,hi). On the equivalent-pivot path, [lo,p+1) is entirely equivalent. Skip it, set lo = p+1 and repeat from step 1 with unchanged d. Do not perform steps 5–7 for this split.
+
+5. Ordinary imbalance test. Let L = p-lo and R = hi-p-1. A split is bad exactly when min(L,R) < floor(m/8). For a bad split decrement d once. If d becomes zero, heapsort the whole current [lo,hi) by step 8 and return. Otherwise perform step 6. For a nonbad split leave d unchanged and proceed to step 7.
+
+6. Pattern breaking. For each child [u,v) independently set s = v-u. Skip it if s < 24. Otherwise set q = floor(s/4). For s <= 128 use z = 0 only. For larger children use z = 0, 1, 2 in order. For each z swap the following pairs in order.
+
+    (u+z, u+q+z)
+    (v-1-z, v-q-z)
+
+These exchanges disturb future samples without crossing the pivot. Skip the insertion probes and proceed to the child scheduling rule of step 7.
+
+7. Repair and schedule. Only for a nonbad, clean ordinary split, attempt insertion sort on the left child with an allowance of eight adjacent swaps. Stop and return failure before the ninth required swap. Leave all completed exchanges in place. If the left succeeds, try the right with a fresh allowance of eight. If both succeed, return. On failure continue sorting both children normally. An unsuccessful probe can leave a partially improved permutation.
+
+For every unfinished ordinary split recurse on the smaller child, choosing the left on equal sizes. Then loop on the larger child. Both children inherit independent copies of the same post-split d. A child starting at p+1 uses the fixed pivot as its lower bound. The left child inherits the parent's original lower-bound condition.
+
+8. Heapsort. Use local offsets from lo. For a heap of size h, sift at root i while i < floor(h/2). Take child j = 2*i+1. If j+1 < h and less(A[lo+j],A[lo+j+1]), increment j. Stop if the root is not less than the chosen child. Otherwise exchange them and continue at i = j. Build the max-heap by sifting roots floor(m/2)-1 down through 0, skipping an empty loop. For end = m-1 down through 1, exchange local positions 0 and end, then sift root 0 with h = end. The suffix grows in sorted order.
+"""
+correctness = """
+Partitioning maintains a true prefix and false suffix for the selected predicate, excluding the reserved pivot. Each swap fixes two misplaced records. At crossing the final exchange places x after exactly the records satisfying left. Ordinary children therefore contain keys strictly below x and keys at least x. Sorting either child cannot disturb the other. Pattern exchanges and failed repair attempts are confined to one child and preserve all identities.
+
+The right child's predecessor is a lower bound. The left child preserves any earlier lower bound. If the predecessor is equivalent to the pivot, no key can be smaller than the pivot, so the alternative left predicate isolates an entire equivalence class. Its remaining suffix is strictly greater. The skipped class is already sorted and its last record supplies the next lower bound.
+
+Insertion sort extends a sorted prefix. Heapsort repeatedly places the greatest remaining key at the end. Every partition removes at least the pivot from further work, and both fallback routines terminate. Induction on range size proves ordering. Every mutation is a swap or equivalent record-preserving move, proving permutation preservation. No step promises stability.
+"""
+pitfalls = [
+  "Use the original range as offset zero. A caller-provided subrange does not automatically have a valid predecessor outside it.",
+  "Use floor(m/8) and a strict comparison. A real-valued 12.5% test differs at lengths not divisible by eight.",
+  "A clean split means there were no cross-swaps. Within-child disorder can still be extensive.",
+  "Never let recursive work on the smaller side consume the sibling's allowance. Never reset d when looping to the larger side.",
+  "Do not leave an extracted record outside the array on a failed partial insertion. Restore it before returning failure.",
+  "Use guarded descending loops for unsigned indices. Compute midpoints from differences and check existence of heap children before doubling indices."
+]
+optimizations = [
+  """Optional block partition with branchless classification. Use step 3's predicate and exclude the pivot. First sum the Boolean left results for positions lo+1 through hi-1. Set p = lo + that count. The left target interval is [lo+1,p+1) and the right target interval is [p+1,hi). Keep two arrays of 64 absolute indices, two unread counts and independent scan cursors. Start the left cursor at lo+1 moving up, and the right at hi-1 moving down.
+
+When a buffer is empty, fill it from its remaining interval until 64 misplaced indices have been recorded or the interval ends. For each inspected slot write its index into buffer[count] and increment count by the Boolean misplacement flag. The flag is not left(value) on the left and left(value) on the right. Always advance the scan cursor. Only write while count < 64. An uncounted scratch entry is ignored. This permits branchless classification when the comparator compiles to a Boolean without a data-dependent jump.
+
+Swap the first min(leftCount,rightCount) pending pairs in recorded order, preserve all unused entries with read offsets, and refill only exhausted buffers. Set clean false on the first such swap. Both intervals contain the same number of misplacements by construction. Stop when no misplacements remain, exchange the pivot with A[p] and continue as in step 4. This version handles partial blocks and avoids overlapping scans. Its extra counting pass costs comparisons. It is a portable alternative to the reference implementation's single-pass block machinery.""",
+  "Allocate the block buffers once per sort and reuse them after each partition completes. No pending offsets survive a recursive call.",
+  "Specialize branchless classification for cheap scalar comparisons. Inspect generated code and benchmark separately before using it for strings or user-defined comparators."
+]
+implementation_notes = [
+  "In a half-open range the pivot is outside both pattern-breaking intervals. At the minimum perturbed size 24 the quarter offset is six, so both exchanges are in bounds.",
+  "Prefer a direct pivot reference to A[lo] during partitioning when moves are expensive. Sampling finishes before this reference is taken.",
+  "The bad-split allowance bounds pathological work. Deterministic exchanges are a heuristic and need no random seed."
+]
+example = """
+For m = 64 and d = 6, a pivot leaving L = 3 and R = 60 is bad because 3 < 8. Both children inherit d = 5. The three-element child goes directly to insertion sort. The 60-element child swaps local positions (0,15) and (59,45). If the entering allowance had been 1, the algorithm would instead heapsort all 64 records immediately. For L = 8 and R = 55 the split is nonbad and a clean partition is eligible for repair.
+"""
+
+[[invariants]]
+id = "permutation"
+statement = "The active records are a permutation of the records assigned to that range. No completed pivot or external range is disturbed by descendant work."
+when = "At each range entry and after every completed exchange or helper call."
+
+[[invariants]]
+id = "bound"
+statement = "Whenever lo > 0, no active key compares less than A[lo-1]."
+when = "On entering a range and after sampling its pivot."
+
+[[invariants]]
+id = "partition"
+statement = "At placement p, every record to the left satisfies the selected predicate and every record to the right fails it. In equivalent-pivot mode every record through p is equivalent to the pivot."
+when = "After final pivot exchange, before scheduling child work."
+
+[[invariants]]
+id = "budget"
+statement = "Each active path has its own initial allowance minus one per bad ordinary split on that path. No further partition is permitted after its allowance reaches zero."
+when = "Before sampling and when dispatching a child."
+
+[[operations]]
+id = "sort"
+behavior = "Apply steps 1–8 to the complete supplied range, returning with its records in nondecreasing comparator order."
+invariants = ["permutation", "bound", "partition", "budget"]
+
+[complexity]
+symbols = ["n = original number of records", "m = active range length", "d = remaining allowance on a path"]
+model = "Count constant-time comparisons, record exchanges and random accesses. The cutoff, probe budget and block capacity are fixed constants. For variable-size records account for comparator and movement costs separately."
+space = "O(log(n+1)) stack words and O(1) additional record and block storage. At most 128 scratch indices are needed by the optional block kernel. Heapsort is iterative."
+reason = """
+Sampling and pattern disruption use constant work per partition. Each scan is linear in m. Each repair probe makes at most one failed comparison per advancing position plus at most eight swaps and a possible final refusal, so even a failed probe costs O(m).
+
+Each nonbad ordinary split leaves both children at most m-1-floor(m/8), at most 7m/8. Only O(log n) such splits fit on a path. At most floor(log2(n)) bad ordinary splits fit before fallback. An equivalent-pivot split leaves a strictly greater suffix, preventing two consecutive equivalent-pivot splits on that path. Thus partition levels total O(log n), each with disjoint ranges costing O(n) in aggregate. Fallback ranges are disjoint and their combined heap work is O(n log n). Fixed-size insertion leaves add O(n) work. Smaller-side recursion at least halves the active size at each nested call, independently bounding stack depth.
+"""
+
+[[costs]]
+operation = "sort"
+worst = "O(1 + n log(n+1)) comparisons and swaps"
+best = "Theta(1+n) on already sorted distinct records or all-equivalent records"
+typical = "Random distinct records generally need Theta(n log n) comparisons. Clean near-ordered partitions can finish in linear work. No input distribution is needed for the worst-case bound."
+auxiliary = "O(log(n+1)) stack plus constant scratch."
+
+[[performance]]
+id = "clean-split"
+operation = "sort"
+basis = "analytical"
+workload = "4096 ascending distinct 32-bit integers, scalar partition, default profile and inlined integer comparison."
+environment = "Single CPU thread with a warmed 16 KiB contiguous array and a 32 KiB or larger L1 data cache."
+expectation = "The ninther selects the middle value. Pivot placement restores order, so both insertion probes finish without swaps. The root alone accounts for 8201 comparisons."
+bottlenecks = ["Sequential comparisons", "Cost of user-provided comparators"]
+sensitivity = "A few local inversions can still fit the repair budget. A distant misplaced record can exhaust it or force a cross-swap, causing further partitioning."
+comparison = "The specified median-of-three quicksort and introsort controls both take 36871 comparisons in the embedded comparison-count experiment."
+evidence = "Twelve sampling tests, 4096 predicate calls including one repeated scan test, and 4093 adjacent tests across both children give 8201."
+limitations = "The count assumes the precise guarded kernel. Warm cache and inlining are illustrative conditions. No wall-clock speedup follows directly."
+
+[[performance]]
+id = "block-tradeoff"
+operation = "sort"
+basis = "analytical"
+workload = "One root partition of 4096 shuffled distinct 32-bit keys using the optional block path."
+environment = "Single out-of-order CPU core with eight-byte indices, two 64-position scratch arrays and an inlined comparison."
+expectation = "The two buffers use 1024 bytes. The counting pass and classification pass together evaluate 8190 predicates before the final pivot swap. Classification can avoid one unpredictable branch per inspected key."
+bottlenecks = ["Extra scan bandwidth", "Scratch writes", "Dependencies on buffer counts"]
+sensitivity = "Expensive comparisons make the second pass less attractive. Highly predictable input also reduces the value of branch elimination."
+comparison = "The scalar root partition uses at most 4096 predicate calls for these 4095 nonpivot records. Its scan directions can be difficult to predict on shuffled inputs."
+evidence = "2*64*8 scratch bytes and 2*(4096-1) classifications. Each position is counted once and classified once in the block variant."
+limitations = "Branch elimination depends on generated machine code. This calculation does not measure processor cycles or establish which kernel is faster."
+
+[[performance]]
+id = "few-distinct"
+operation = "sort"
+basis = "judgment"
+workload = "One million shuffled records with eight equally frequent integer keys, direct comparisons and a scalar partition."
+environment = "Single CPU core, contiguous records in RAM with cache capacity below the full working set."
+expectation = "Repeatedly selected lower-bound keys allow the algorithm to retire large equal groups. Fewer revisits to those groups can reduce memory traffic."
+bottlenecks = ["Moving payloads", "Partition scans", "Key extraction"]
+sensitivity = "As the number of distinct keys grows, predecessor equivalence becomes less common. Large payloads increase the value of sorting compact indices."
+comparison = "An ordinary two-way quicksort that always places equivalent records on the right can repeatedly rescan the same group. A three-way quicksort can also retire an equal group in one partition."
+evidence = "Once a pivot equals the inherited lower bound, the completed equivalent prefix is excluded from every later subproblem."
+limitations = "Magnitude depends on key distribution, pivot choices and record size. The smaller controlled experiment below counts comparisons only."
+
+[[checks]]
+id = "examples"
+operations = ["sort"]
+kind = "example"
+invariants = ["permutation"]
+procedure = "Sort the JSON array by ordinary ascending integer order with the specified profile. Repeat with the optional block kernel."
+acceptance = "The output array equals expected exactly."
+cases = ["empty", "single", "duplicates", "reverse", "organ-pipe", "cutoff"]
+
+[[cases]]
+id = "empty"
+operation = "sort"
+input = '[]'
+expected = '[]'
+
+[[cases]]
+id = "single"
+operation = "sort"
+input = '[8]'
+expected = '[8]'
+
+[[cases]]
+id = "duplicates"
+operation = "sort"
+input = '[4,1,4,-2,4,1,0]'
+expected = '[-2,0,1,1,4,4,4]'
+
+[[cases]]
+id = "reverse"
+operation = "sort"
+input = '[5,4,3,2,1,0]'
+expected = '[0,1,2,3,4,5]'
+
+[[cases]]
+id = "organ-pipe"
+operation = "sort"
+input = '[0,1,2,3,4,3,2,1,0]'
+expected = '[0,0,1,1,2,2,3,3,4]'
+
+[[cases]]
+id = "cutoff"
+operation = "sort"
+input = '[23,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,0]'
+expected = '[0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23]'
+
+[[checks]]
+id = "small-and-boundaries"
+operations = ["sort"]
+kind = "differential"
+invariants = ["permutation", "bound", "partition", "budget"]
+procedure = """
+Enumerate every array of lengths 0 through 8 over {0,1,2}. Then use lengths 23,24,25,63,64,65,127,128,129,130,255,256,257 and 4096. At each length generate the first six families of comparison-counts below and an all-equal array. Compare scalar and block kernels with an independent sort. Repeat the boundary families with unique original record IDs and compare only by key.
+"""
+acceptance = "All 9841 small arrays and all boundary inputs produce the reference key sequence. Each original ID appears once with its original payload. Do not require the original order among ties. Every partition satisfies its predicate and predecessor invariants."
+
+[[checks]]
+id = "fallback"
+operations = ["sort"]
+kind = "property"
+invariants = ["budget", "permutation"]
+procedure = "Use an internal test hook to start the guarded scalar loop on 64 copies of key 7 with d = 1. Count heap entries and comparisons. Separately run with the normal starting allowance of 6."
+acceptance = "The forced run detects an empty left child, invokes heapsort once on all 64 records and uses 253 comparisons. The normal run takes the equivalent-pivot shortcut in the right child and needs no heap fallback. Both preserve all records."
+
+[[checks]]
+id = "comparison-counts"
+operations = ["sort"]
+kind = "benchmark"
+procedure = """
+Count calls to less, including pivot sampling, predecessor tests, failed scan tests, insertion probes and heap comparisons. Exclude setup, bound checks, swaps and output validation. Use the exact guarded scalar profile. The counts are deterministic, so use one evaluation per algorithm per input. Compare final arrays to an independently sorted copy. Use n = 4096 and zero-based indexing.
+
+1. Shuffled. Order integers i from 0 through n-1 by lexicographically ascending SHA-256 digest of i encoded as exactly eight unsigned big-endian bytes, breaking any ties by increasing i. This supplies a reproducible pseudorandom permutation.
+2. Sorted. Use 0 through n-1 in increasing order.
+3. Reverse. Reverse the sorted sequence.
+4. Nearly sorted. In the sorted sequence exchange positions j and j+1 at each multiple j of 256 starting with zero where j+1 < n.
+5. Organ pipe. At position i use min(i,n-1-i).
+6. Repeated. Replace each value in the shuffled sequence by its remainder modulo 8.
+7. Adversarial. For ascending odd i from 1 through n/2-1 append i then i+n/2. Append all even integers from 2 through n in order. This deliberately stresses the median-of-three controls. It is not a universal worst case.
+
+Control Q is conventional two-way quicksort with steps 1 and 4, always using sort3(c,lo,hi-1), ordinary left predicate and smaller-side recursion. Disable ninther, predecessor tests, repairs, perturbation and fallback. Control I uses Q with an initial depth allowance of 2*floor(log2(n)). After the small-range test, heapsort when depth is zero. Otherwise subtract one for both children of every split. Control H applies step 8 directly. These are defined controls, not claims about any particular standard library.
+
+Observed comparator calls from evaluating the procedures on integer arrays. The last two columns count PDQsort bad splits and introsort fallback calls over the full recursion tree.
+
+Input              PDQsort       Q          I         H       Bad    I-heaps
+Shuffled             55312       56040      56040     85631    16       0
+Sorted                8201       36871      36871     88835     0       0
+Reverse              12316       36870      36870     82304     0       0
+Nearly sorted         8215       36862      36862     88848     0       0
+Organ pipe           71093      133348     134906     87460    70      19
+Repeated             18102     1074650     108927     77513     1       8
+Adversarial          55227     3198153     181273     84396    78       1
+
+PDQsort used no heap fallback on these seven inputs. Its budget of 12 applies per path, so the whole tree can contain more than 12 bad splits. Comparison counts omit memory traffic, branch prediction and movement costs. They cannot establish a wall-clock ranking.
+"""
+acceptance = "All algorithms must return the same sorted keys. The exact comparison-order profiles must reproduce the integer counts. Equivalent optimized variants may change the counts and should report their differences separately."
+
+[[sources]]
+id = "paper"
+kind = "paper"
+title = "Pattern-defeating Quicksort"
+authors = ["Orson R. L. Peters"]
+year = 2021
+locator = "https://arxiv.org/abs/2106.05123"
+note = "Design rationale for predecessor-based duplicate handling, adaptive partitioning and fallback."
+
+[[sources]]
+id = "reference"
+kind = "software"
+title = "pdqsort"
+authors = ["Orson Peters"]
+locator = "https://github.com/orlp/pdqsort/blob/master/pdqsort.h"
+note = "Reference for sample locations, thresholds, partition strategy and pattern-breaking swaps. The procedures in this document define the benchmark profile independently of changes to the repository."

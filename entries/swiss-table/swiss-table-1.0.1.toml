@@ -1,0 +1,409 @@
+[spec]
+format = "1.2"
+format_url = "https://algspec.org/formats/1.2/"
+id = "swiss-table"
+version = "1.0.1"
+canonical_url = "https://algspec.org/specs/swiss-table-1.0.1.toml"
+title = "SwissTable"
+summary = "Maintain an exact key-value map by scanning groups of 16 control bytes. Seven-bit fingerprints select candidate keys, while empty and deleted markers govern probing and slot reuse."
+status = "draft"
+language = "en"
+updated = "2026-12-30"
+change = "Migrate to format 1.2. Add discovery metadata and capability metadata for insertion, deletion, capacity growth, point updates, batching, ordering, retention and concurrency. Probing, rebuild and failure behavior are unchanged."
+authors = ["AlgSpec contributors"]
+license = "CC0-1.0"
+origin = "Derived from Abseil’s Swiss Tables design. This flat-map variant fixes aligned groups, triangular group probing, unconditional tombstone deletion and a two-threshold rebuild policy. It defines its own layout and behavior without requiring binary compatibility with Abseil."
+
+[classification]
+kind = "data-structure"
+domains = ["databases", "compilers", "information-retrieval"]
+tasks = ["dictionary-lookup", "associative-storage", "membership"]
+techniques = ["open-addressing", "hashing", "fingerprinting", "quadratic-probing", "simd"]
+inputs = ["key-value-pairs", "operation-sequence"]
+access = ["in-memory", "random-access"]
+execution = ["serial", "simd"]
+properties = ["deterministic", "exact", "mutable", "online"]
+aliases = ["Swiss Table", "Swiss Tables", "SwissTable-style flat hash map"]
+tags = ["hash-table", "group-probing", "tombstones"]
+resources = ["cpu", "memory", "latency", "bandwidth"]
+maturity = "established"
+
+[discovery]
+problems = ["Implement a fast exact hash map with low memory overhead per slot", "Speed up lookups when keys are expensive to compare by filtering candidates with fingerprints", "Support insertions, deletions and resizing in an in-memory key-value table"]
+search_terms = ["flat hash table", "open addressing hash map", "SIMD hash table", "group probing dictionary", "fast key value lookup"]
+common_applications = ["Compiler symbol tables", "In-memory database indexes", "Language runtime dictionaries and maps", "Caches indexing metadata by key"]
+
+[capabilities]
+supports_insertion = true
+supports_deletion = true
+supports_incremental_construction = false
+supports_ordered_iteration = false
+supports_predecessor = false
+supports_successor = false
+supports_rank = false
+supports_select_by_rank = false
+supports_prefix_queries = false
+supports_external_storage = false
+supports_batch_queries = false
+supports_repeated_queries = true
+supports_point_updates = true
+supports_range_scan = false
+supports_expiration = false
+supports_bulk_build = false
+supports_batch_updates = false
+supports_capacity_growth = true
+supports_duplicate_keys = false
+supports_multiplicity = false
+supports_rollback = false
+supports_historical_queries = false
+supports_concurrent_reads = false
+supports_concurrent_writes = false
+supports_concurrent_read_write = false
+
+[assessment]
+applications = [
+  "Use for symbol tables and indexes where many unsuccessful lookups would otherwise inspect expensive keys.",
+  "Use for in-memory aggregation with compact movable records and frequent updates to existing keys."
+]
+avoid = [
+  "Prefer stable nodes or indirect handles when clients retain entry addresses across growth.",
+  "Choose an ordered tree for range queries or guaranteed logarithmic comparison counts.",
+  "Avoid synchronous growth on paths with a strict latency budget unless sufficient capacity is reserved in advance."
+]
+strengths = ["One contiguous metadata load can reject 16 slots before reading their keys.", "Flat storage eliminates per-entry node links and individual node allocation.", "A cached fingerprint never substitutes for equality, so collisions affect speed without affecting answers."]
+drawbacks = ["Unused payload slots consume space even if values are large.", "Deleted slots extend misses until reused or purged.", "A rebuild temporarily holds two arrays of entries and invalidates slot addresses."]
+implementation = "hard"
+difficulty_reason = "Correctness depends on coordinating group termination, duplicate detection beyond tombstones, exact lane masks and failure-safe relocation of live entries."
+failure_modes = ["Stopping at a deletion hides displaced keys.", "Writing into the first deletion before finishing lookup can create duplicate keys.", "A hash with biased low bits defeats fingerprint filtering even when groups are balanced."]
+supersession = "none-known"
+selection_advice = "Compare at the intended key size, miss rate and deletion rate. Track groups visited, equality calls, peak bytes and rebuild latency separately. Use a well-distributed hash across both bit ranges."
+portability = "Unsigned byte operations and bounded group loads suffice. A scalar fallback defines identical lane order on every architecture."
+
+[[relations]]
+kind = "alternative"
+target = "Separate chaining"
+reason = "Chains support stable nodes and can exceed one entry per bucket. Flat groups trade spare payload capacity for locality and fewer dependent pointer reads."
+
+[[relations]]
+kind = "alternative"
+target = "Linear probing"
+reason = "Conventional linear probing scans consecutive slots. This variant screens a group at once and takes progressively larger group steps, trading simpler single-slot logic for fewer key accesses."
+
+[contract]
+inputs = "A serial sequence of lookup(k), insert(k,v), remove(k) and rehash(target) calls on an initially empty map. Supply a stable 64-bit unsigned hash H and equality relation E on keys. The target is an exact slot capacity. Values may include null."
+outputs = "Lookup returns found(value) or absent. Insert returns inserted or replaced(previous value). Remove returns removed(previous value) or absent. Rehash returns ok. Results are snapshots independent of internal slot addresses."
+preconditions = ["E is an equivalence relation and E(a,b) implies H(a)=H(b). Key identity and hash behavior remain stable during residence.", "Hashing and equality are total, non-reentrant and side-effect free. Serialize all calls and exclude concurrent access to storage."]
+postconditions = ["At most one live entry exists per equivalence class. Replacement retains the stored key and changes only its value.", "Only successful insertion of an absent key increases size. Only successful removal decreases it. Lookup never mutates the table.", "Rehash preserves all mappings and clears all tombstones. The map owns its stored copies. Clients cannot rely on address or iteration order."]
+errors = ["invalid-capacity for a target outside the capacity policy or too small for the current live count.", "resource-limit for arithmetic overflow, unsupported allocation size, allocation failure or failure to stage copies. A failed operation leaves all original entries, counters and capacity unchanged.", "invariant-violation if a full probe cycle ends without a match or an empty group lane. Report without modifying the original table."]
+edge_cases = ["An empty table still allocates one group. A one-group probe inspects that group once.", "Distinct keys with identical hashes remain distinct. Equal keys replace even at the load limit.", "Removing the last entry leaves tombstones. No automatic shrinking occurs. Explicit rehash may shrink to a legal target."]
+freedom = ["Use any exact scalar, word or SIMD implementation of the masks. Physical allocation and alignment may vary while preserving logical slot order.", "Choose storage and ownership mechanisms that provide failure atomicity and the stated lifetime semantics."]
+
+[[parameters]]
+id = "initial-capacity"
+type = "integer"
+min = 16
+max = 2305843009213693952
+default = 16
+meaning = "Initial slot count C, restricted to powers of two from 2^4 through 2^61 so the 57-bit group index can address every group."
+guidance = "Choose the least legal C with C-C/8 at least the expected live count. Actual allocation limits may be smaller."
+
+[method]
+state = """
+Allocate C control bytes and a separate array of C uninitialized key-value slots.
+Let G=C/16, mask=G-1, limit=C-C/8 and cleanLimit=C-C/4. Groups partition the
+arrays into aligned logical ranges [16*g,16*g+16). All controls start EMPTY
+(0x80). DELETED is 0xFE. A byte 0..127 is FULL and stores the fingerprint.
+Only FULL slots hold constructed entries. Let n count FULL and d count DELETED,
+initially zero. No sentinels, replicated controls or wraparound loads are used.
+"""
+steps = """
+1. Hash once per search. Let h=H(k), f=h AND 127, home=(h >> 7) AND mask.
+   Start g=home, step=0, firstDeleted=unset. Visit at most G groups.
+2. Load exactly the 16 controls starting at 16*g. For any byte b define M(b)
+   with bit j set iff control[16*g+j] equals b. Obtain M(f), M(EMPTY) and,
+   for insertion, M(DELETED). Examine all set bits of M(f) in increasing
+   lane order until E(stored key,k) succeeds. Return that slot on success.
+   Never inspect payload for a nonmatching control. A match anywhere in
+   the group takes priority over every empty or deleted lane.
+3. If inserting and firstDeleted is unset, remember the lowest deleted lane
+   in this group if present. If M(EMPTY) is nonzero, return absent with
+   firstDeleted if set, otherwise the lowest empty lane in this group.
+   A deletion alone never terminates a probe. Otherwise increment step,
+   set g=(g+step) AND mask and repeat. Exhaustion signals invariant-violation.
+4. Lookup returns the matched value or absent. Remove on a miss returns absent.
+   On a hit stage the old value, destroy the entry, mark DELETED, decrement n
+   and increment d. Never convert a deletion to EMPTY during ordinary removal.
+5. Insert on a hit stages the new and old values, replaces only the value
+   and returns replaced(old). On a miss with a DELETED destination, construct
+   the entry there, set its control to f, increment n and decrement d.
+   On a miss with an EMPTY destination and n+d < limit, do the same except
+   leave d unchanged. Both miss paths return inserted.
+6. If an EMPTY destination would raise n+d above limit, rebuild at C when
+   n <= cleanLimit, otherwise at 2*C. Check doubling against the maximum
+   before multiplying. If unavailable return resource-limit. In the temporary
+   table repeat the search for the pending key using the new mask and place
+   it before committing the rebuild. Discard the old destination index.
+7. Rebuild for step 6 or explicit rehash(target): require a legal power-of-two
+   target T in the initial-capacity range and n <= T-T/8. Check all allocation
+   products and sums before allocating. Initialize a fresh table of T slots.
+   In increasing old slot order skip non-FULL controls, recompute each live
+   key's home for T and place it in the lowest EMPTY lane of the first group
+   with space along its new probe path. Existing keys are already unique.
+   Count placed entries and set d=0. Complete any pending insertion from step 6.
+   Commit by swapping storage and counters, then release old storage.
+8. Stage potentially failing copies and return values before irreversible
+   mutation. On failure destroy temporary entries only. Use non-failing commit
+   and destruction operations or an equivalent rollback mechanism.
+"""
+correctness = """
+The visited groups have offsets i(i+1)/2 for 0 <= i < G. If i < j gave equal
+offsets modulo G, then 2G would divide (j-i)(j+i+1). The factors have opposite
+parity and both are positive and less than 2G. Since 2G is a power of two the
+even factor alone would need to be divisible by 2G, which is impossible.
+Thus a probe visits all groups once, and at least C/8 slots are EMPTY.
+
+Every group preceding a live key on its path has no EMPTY lane. Placement
+stops no later than the first group containing an EMPTY lane, and ordinary
+deletion preserves that group's nonempty status wherever a key was displaced.
+Rebuilding reestablishes this property in a fresh table. Equal keys have the
+same path and fingerprint, so checking every candidate before stopping finds
+any existing equivalent key. Reusing a remembered deletion only after proving
+absence preserves uniqueness. Checked equality rejects every false candidate.
+"""
+pitfalls = ["Do not stop at the first empty byte inside a group. Later lanes may still match.", "Keep n+d separate from n. Deletion alone never increases the number of true empty slots.", "Recompute group indices after growth. Copying controls in place can make entries unreachable.", "Use unsigned bytes and invoke trailing-zero bit scans only on nonzero masks."]
+optimizations = [
+  "On SSE2 compare one 16-byte vector against a broadcast byte with PCMPEQB and extract lane bits with PMOVMSKB. Iterate a nonzero mask m by j=ctz(m), then m=m AND (m-1).",
+  "Portable exact word mask: load two unsigned 64-bit words in little-endian lane order using bounded unaligned-safe copies. For each word W set X=W XOR (b*0x0101010101010101), A=0x7f7f7f7f7f7f7f7f and Z=NOT(((X AND A)+A) OR X OR A) in 64 bits. Each byte sum is at most 254, so no carry crosses a lane. High bits in Z identify exactly zero bytes of X. Map bit 8*j+7 to lane j, adding eight for the second word.",
+  "During rebuild use only EMPTY masks for previously unique entries. This avoids equality calls even under complete hash collisions."
+]
+example = """
+With C=64 and h=389, home=3 and f=5. The probe visits groups 3,0,2,1.
+Insert 17 distinct keys with this same hash. Slots 48..63 fill, then slot 0.
+Remove the key in slot 48. Updating the key in slot 0 must pass the deletion,
+find the existing key and leave slot 48 deleted. Inserting a new colliding key
+then finds an empty lane in group 0, proves absence and reuses slot 48.
+"""
+
+[[invariants]]
+id = "layout"
+statement = "Controls are EMPTY, DELETED or exactly the low seven hash bits of the corresponding live key. Payload exists precisely for FULL controls."
+when = "At every public operation boundary and after each completed placement."
+
+[[invariants]]
+id = "occupancy"
+statement = "C is a legal power of two. Counts equal control populations and 0 <= n <= n+d <= C-C/8."
+when = "After initialization and every successful or failed operation."
+
+[[invariants]]
+id = "reachability"
+statement = "For every live entry, no group strictly earlier on its current probe path contains an EMPTY lane."
+when = "At operation boundaries and after each placement in a fresh table."
+
+[[invariants]]
+id = "unique"
+statement = "Each key equivalence class has at most one live representative with the most recently assigned value."
+when = "After every operation."
+
+[[operations]]
+id = "lookup"
+behavior = "Run steps 1 through 4 without retaining an insertion destination."
+invariants = ["layout", "reachability", "unique"]
+
+[[operations]]
+id = "insert"
+behavior = "Insert or replace using steps 1 through 3 and 5 through 8."
+invariants = ["layout", "occupancy", "reachability", "unique"]
+
+[[operations]]
+id = "remove"
+behavior = "Search and apply step 4 with failure handling from step 8."
+invariants = ["layout", "occupancy", "reachability", "unique"]
+
+[[operations]]
+id = "rehash"
+behavior = "Apply steps 7 and 8 with the requested target and no pending key."
+invariants = ["layout", "occupancy", "reachability", "unique"]
+
+[complexity]
+symbols = ["C = current slot capacity", "G = C/16 groups", "n = live entries before the operation", "T = target capacity", "S = bytes per payload slot including alignment"]
+model = "Word RAM with fixed group width, constant-cost hashing, equality and entry transfer. For variable-size keys add actual hash, comparison and copy costs. Expected bounds assume independent uniform hashes and bounded expected probe lengths at the specified occupancy."
+space = "Steady storage C*(S+1) bytes plus constant bookkeeping. Rebuilding peaks at (C+T)*(S+1) plus bookkeeping and staged values. Excludes allocator rounding and separately owned key or value data."
+reason = "A search examines at most G groups and n keys. Rebuilding scans C controls and initializes T controls. Placement of the i-th entry may traverse O(1+i/16) groups, giving a quadratic collision term. Same-size automatic cleanup frees at least C/8 occupied positions before the pending insert. Doubling leaves proportional slack. These intervals pay for expected linear rebuilds over ordinary updates."
+
+[[costs]]
+operation = "lookup"
+worst = "O(G+n)"
+typical = "Expected O(1) under the model. At most one equality call per matching fingerprint lane."
+auxiliary = "O(1)"
+
+[[costs]]
+operation = "insert"
+worst = "O(C+n^2)"
+typical = "Expected O(1) without rebuilding and expected O(C) on automatic rebuilding."
+amortized = "Expected O(1) per update from an empty table under the model, excluding initialization and explicit rehash calls and their effects on slack."
+auxiliary = "O(1) ordinarily and O(C) slots during automatic rebuilding."
+
+[[costs]]
+operation = "remove"
+worst = "O(G+n)"
+typical = "Expected O(1) under the model. Removal never relocates neighboring entries."
+auxiliary = "O(1)"
+
+[[costs]]
+operation = "rehash"
+worst = "O(C+T+n^2)"
+typical = "Expected O(C+T) with well-distributed hashes. A sparse source still requires a full control scan."
+auxiliary = "O(T) additional slots."
+
+[[performance]]
+id = "negative-lookup"
+operation = "lookup"
+basis = "analytical"
+workload = "One million independent absent queries against 917504 live keys in 1048576 slots, no deletions. Condition on a first group containing 14 live lanes and two empties."
+environment = "One CPU core, in-memory table, 16-byte metadata comparisons, independent uniform fingerprints conditional on group placement."
+expectation = "The conditioned miss finishes in one group with 14/128 = 0.109375 expected full-key comparisons. About 89.6% of these misses touch no keys because (127/128)^14 fingerprints all differ."
+bottlenecks = ["Random control cache misses", "Hash computation", "Occasional key loads"]
+sensitivity = "A constant fingerprint forces 14 comparisons here. Full groups require further probes. Tombstones remove stopping positions without contributing candidates."
+comparison = "With the same key count and one bucket per slot, uniform separate chaining without cached hashes examines 0.875 nodes per miss on average. Linear probing without metadata compares each occupied key up to the first empty. These baselines are unconditional and do not imply a timing ratio."
+evidence = "Sum one match probability of 1/128 per live lane. For chaining divide live nodes by buckets."
+limitations = "The conditional group example is not the mean probe count of the entire table. Cached hashes, prefetching and key layout change costs."
+
+[[performance]]
+id = "insert-batch"
+operation = "insert"
+basis = "judgment"
+workload = "Build from empty to 800000 distinct uniformly hashed 16-byte records in 1048576 preallocated slots, then replace every tenth value."
+environment = "Single core with vector byte comparison, resident arrays, random homes and inline records."
+expectation = "The reserved table avoids rebuilds. Most new placements need a metadata read and payload and control writes. Replacements must verify an existing key."
+bottlenecks = ["Random cache line ownership transfers", "Candidate equality", "Payload writes"]
+sensitivity = "Starting with one group introduces growth pauses. With identical hashes all inserts revisit the same growing sequence of full groups."
+comparison = "Node-based chaining commonly adds allocation per new key. Simple linear probing may win at low load for tiny integer keys because a single direct slot check can suffice."
+evidence = "800000 is below 917504. Flat placement constructs records in reserved storage."
+limitations = "Allocator pooling, record size and processor cache policy can reverse the ranking."
+
+[[performance]]
+id = "churn"
+operation = "remove"
+basis = "judgment"
+workload = "From 786432 live entries in 1048576 slots alternate one uniformly selected successful removal with one fresh insertion for one million pairs."
+environment = "One CPU thread, resident flat arrays, compact keys and cheap destructors."
+expectation = "Removal requires a search and local marker update. Misses can slow as deletions accumulate. At this live count a pressured insertion can trigger same-size cleanup."
+bottlenecks = ["Random control writes", "Longer miss paths", "Destruction cost"]
+sensitivity = "Repeated reuse of the same probe paths tends to reclaim tombstones. Unrelated insertions can consume the remaining empty budget."
+comparison = "Backward-shift linear probing can move a cluster during deletion. Chaining can unlink a node without leaving a tombstone but may require allocator work."
+evidence = "Removal preserves n+d. Only an insertion into EMPTY raises it. A pressure-triggered rebuild here sees 786431 live keys."
+limitations = "The cleanup frequency depends on probe overlap. The load fraction alone does not determine it."
+
+[[performance]]
+id = "growth-memory"
+operation = "rehash"
+basis = "analytical"
+workload = "Double 1048576 slots holding 917504 live 16-byte records to 2097152 slots without tombstones."
+environment = "Single thread, resident contiguous storage, disjoint old and new allocations, one control byte per slot."
+expectation = "The two arrays together grow from 17 MiB steady storage to 51 MiB during migration and settle at 34 MiB. Rehash pauses callers while all live entries move."
+bottlenecks = ["Destination cache misses", "Recomputing hashes", "Peak allocation"]
+sensitivity = "Same-size cleanup peaks at 34 MiB for the same source. Identical home groups can make placement quadratic even when equality is skipped."
+comparison = "A linear-probing table using an in-band sentinel and 16-byte slots peaks at 48 MiB for the same doubling. Chaining can retain nodes and replace only bucket arrays, but node and link costs persist."
+evidence = "Peak array bytes equal 3*1048576*17. The sentinel baseline uses 3*1048576*16."
+limitations = "Logical allocation sizes exclude alignment between arrays, allocator overhead and external data. No measured timing is implied."
+
+[[observations]]
+scenario = "growth-memory"
+metric = "memory"
+unit = "bytes"
+statistic = "maximum"
+value = 53477376
+scope = "Combined allocated control and payload array bytes at simultaneous old and new table residency in the doubling example."
+
+[[checks]]
+id = "traces"
+kind = "example"
+operations = ["lookup", "insert", "remove", "rehash"]
+cases = ["wrap", "cleanup", "growth", "shrink", "too-small", "bad-target"]
+procedure = """
+Start empty at input.capacity. Keys are integers with ordinary equality.
+Use input.hash for every key except keys explicitly mapped in input.overrides
+by decimal key string. Execute ops in order. A fill(a,b) command expands to
+insert(k,k) for every integer a through b inclusive and requires inserted each
+time. An erase(a,b) expands to remove(k) and requires removed(k) each time.
+These two fixture macros append no results. For other commands append the tag
+alone for a valueless result or [tag,value] for a valued result. Compare state
+as [capacity,live,deleted]. Each [key,slot] in slots is a required placement
+in the final state. Error fixtures require the final call to fail atomically.
+"""
+acceptance = "All macro results, ordered results, final counts and specified slot positions agree. Check every invariant after each call, including failures."
+
+[[checks]]
+id = "probe-permutation"
+kind = "property"
+operations = ["lookup", "insert", "remove", "rehash"]
+procedure = "For G=1,2,4,...,1024 and every home, enumerate G groups using step 3. For each G also fill to the load limit with distinct keys sharing hash ((G-1)*128+127). Remove every third key starting with the first. Look up all originals, reinsert removed keys, rehash to twice the capacity and repeat lookups."
+acceptance = "Each enumeration visits every group exactly once within bounds. Only removed keys miss before reinsertion. All keys survive rehash exactly once and d becomes zero."
+invariants = ["reachability", "unique", "occupancy"]
+
+[[checks]]
+id = "lane-masks"
+kind = "differential"
+operations = ["lookup", "insert", "remove"]
+procedure = "For each lane 0..15 and byte 0..255 overwrite that lane of [0,1,127,128,254,2,3,4,5,6,7,8,9,10,11,12]. Compare each available mask routine against scalar byte equality for targets 0..127, 128 and 254. Exercise both word boundaries and put the last group immediately before an inaccessible page."
+acceptance = "All 16 result bits agree for every target and no load extends beyond the group. Arbitrary bytes are mask test data only."
+
+[[checks]]
+id = "reference-map"
+kind = "differential"
+operations = ["lookup", "insert", "remove", "rehash"]
+procedure = "Start at capacity 16. For i=0..9999 take k=(37*i+floor(i/11)) mod 257. For i mod 5 equal to 0,1,2,3,4 respectively insert(k,i), lookup(k), insert(k,null), remove(k), lookup(k). After each 257 calls rehash to 512. Repeat with H(k)=0, H(k)=128*k and H(k)=k. Compare to a list of unique key-value pairs searched by equality."
+acceptance = "Every return tag and value agrees, including present nulls. After each call compare the full live mapping, slot counts and probe reachability with the reference."
+invariants = ["layout", "occupancy", "reachability", "unique"]
+
+[[checks]]
+id = "rollback"
+kind = "recovery"
+operations = ["insert", "rehash"]
+procedure = "Fill 14 slots at C=16. Independently try adding a fifteenth key and rehashing to 32. On fresh copies inject failure at each allocation and each potentially failing record copy in turn. Compare state to a snapshot before retrying without failure."
+acceptance = "Each injected failure returns resource-limit, preserves original capacity, counters and contents and releases temporary storage. Each retry succeeds once."
+
+[[cases]]
+id = "wrap"
+operation = "insert"
+input = '{"capacity":64,"hash":389,"ops":[["fill",0,16],["remove",0],["insert",16,99],["lookup",16],["lookup",0],["insert",17,17],["remove",0]]}'
+expected = '{"results":[["removed",0],["replaced",16],["found",99],"absent","inserted","absent"],"state":[64,17,0],"slots":[[16,0],[17,48]]}'
+
+[[cases]]
+id = "cleanup"
+operation = "insert"
+input = '{"capacity":32,"hash":0,"overrides":{"28":128},"ops":[["fill",0,27],["erase",0,3],["insert",28,28],["lookup",27]]}'
+expected = '{"results":["inserted",["found",27]],"state":[32,25,0],"slots":[[28,24]]}'
+note = "Group 1 has true empty lanes. Its search terminates before seeing the four deletions in group 0. At n=24 cleanup takes precedence over growth."
+
+[[cases]]
+id = "growth"
+operation = "insert"
+input = '{"capacity":16,"hash":128,"ops":[["fill",0,13],["insert",13,null],["lookup",13],["insert",14,14],["lookup",13]]}'
+expected = '{"results":[["replaced",13],["found",null],"inserted",["found",null]],"state":[32,15,0],"slots":[[0,16],[14,30]]}'
+
+[[cases]]
+id = "shrink"
+operation = "rehash"
+input = '{"capacity":64,"hash":127,"ops":[["fill",0,14],["remove",7],["rehash",16],["lookup",7],["lookup",14]]}'
+expected = '{"results":[["removed",7],"ok","absent",["found",14]],"state":[16,14,0],"slots":[[14,13]]}'
+
+[[cases]]
+id = "too-small"
+operation = "rehash"
+input = '{"capacity":32,"hash":0,"ops":[["fill",0,14],["rehash",16]]}'
+error = "invalid-capacity"
+
+[[cases]]
+id = "bad-target"
+operation = "rehash"
+input = '{"capacity":16,"hash":0,"ops":[["rehash",48]]}'
+error = "invalid-capacity"
+
+[[sources]]
+id = "abseil-design"
+kind = "article"
+title = "Swiss Tables Design Notes"
+authors = ["Abseil"]
+locator = "https://abseil.io/about/design/swisstables"
+note = "Primary design reference for the H1/H2 split, control-byte filtering, SIMD candidate masks, equality checks and continued probing past deleted slots. The precise policies and analytical examples in this entry are local design choices."

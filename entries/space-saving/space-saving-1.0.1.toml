@@ -1,0 +1,527 @@
+[spec]
+format = "1.2"
+format_url = "https://algspec.org/formats/1.2/"
+id = "space-saving"
+version = "1.0.1"
+canonical_url = "https://algspec.org/specs/space-saving-1.0.1.toml"
+title = "Space-Saving for frequent items in a data stream"
+summary = "Track frequent keys in one pass with a fixed number of counters. On a miss at capacity, transfer the minimum counter to the incoming key and record the inherited uncertainty. Report count intervals and certify top-K results when the evidence permits."
+status = "draft"
+language = "en"
+updated = "2026-12-30"
+change = "Migrate to format 1.2. Add discovery metadata, align stream-summarization tasks, compare related frequent-items summaries, and add capability metadata for weighted updates, top-K selection, error bounds, memory limits, merging limits and concurrency. Preserve interval and certificate semantics."
+authors = ["OpenAI ChatGPT"]
+license = "CC0-1.0"
+origin = "Based on the supplied brief and the Space-Saving algorithm of Metwally, Agrawal and El Abbadi. This entry specifies slot-based eviction ties, positive integer weights, checked arithmetic and conservative query certificates."
+
+[classification]
+kind = "algorithm"
+domains = ["stream-processing", "analytics", "network-monitoring"]
+tasks = ["heavy-hitters", "frequency-estimation", "top-k-selection", "stream-summarization"]
+techniques = ["counter-replacement", "indexed-min-heap"]
+inputs = ["key-stream", "positive-integer"]
+access = ["streaming", "in-memory"]
+execution = ["serial"]
+properties = ["deterministic", "approximate", "online", "mutable"]
+aliases = ["Space-Saving Algorithm", "SpaceSaving", "Space Saving"]
+tags = ["frequent-items", "bounded-memory", "weighted-streams"]
+resources = ["memory", "cpu"]
+maturity = "established"
+
+[discovery]
+problems = ["Identify the most frequent keys in a stream using fixed memory", "Estimate request or packet counts for heavy hitters over a large stream", "Produce top-K frequent items with error bounds when exact counts are too large"]
+search_terms = ["streaming frequent items", "heavy hitter algorithm", "space saving summary", "top k frequent keys stream", "misra gries alternative"]
+common_applications = ["Network flow heavy hitters", "Web request frequency monitoring", "Database key popularity tracking", "Bounded-memory telemetry frequency summaries"]
+
+[capabilities]
+supports_merge = false
+supports_weighted_observations = true
+supports_retractions = false
+supports_sliding_window = false
+supports_time_windows = false
+supports_out_of_order_events = false
+supports_error_target = true
+supports_failure_probability_target = false
+returns_error_bound = true
+supports_top_k = true
+supports_single_pass = true
+requires_known_length = false
+supports_chunked_input = true
+supports_memory_budget = true
+supports_batch_queries = false
+supports_repeated_queries = true
+supports_expiration = false
+supports_multiplicity = true
+supports_concurrent_reads = false
+
+[assessment]
+applications = ["Identify the most requested URLs using stable numeric IDs without retaining every request.", "Track high-volume network flows by adding packet lengths as weights.", "Find frequently accessed database keys and distinguish proven hot keys from candidates for a second pass."]
+avoid = ["Use exact counting when small differences decide billing or every rank must be known.", "Use a window-aware summary for recent activity. This algorithm retains the entire prefix.", "Use a different method for deletions, negative weights or arbitrary decay."]
+strengths = ["Stores candidate identities directly and gives deterministic, simultaneous intervals for all keys.", "A new key inherits an upper bound on its past mass, so an evicted key can return safely.", "All counts remain exact until the first replacement."]
+drawbacks = ["Near-uniform traffic can cause constant replacement and wide intervals.", "Stream order can affect candidates even for identical final frequencies.", "Counter capacity limits the number of reportable identities."]
+implementation = "moderate"
+difficulty_reason = "The replacement rule is short. Keeping the key index and heap synchronized, preserving slot IDs and certifying ranks against untracked keys require care."
+failure_modes = ["Resetting a replacement to one loses historical mass.", "Adding the victim’s error instead of its full estimate understates uncertainty.", "Using a heap position as a permanent slot ID changes eviction ties.", "Treating an estimated ranking as proven can hide a frequent untracked competitor at low thresholds."]
+supersession = "unknown"
+selection_advice = """
+Let D be distinct keys and N total weight. For a payload-only comparison
+use 64-bit keys and counts. Exclude indexes, alignment and allocator costs.
+An exact map needs 16D bytes for key/count pairs and has zero error.
+Space-Saving uses 24m bytes for key, estimate and error, plus the chosen
+minimum structure. It overestimates tracked counts by at most floor(N/m).
+Misra–Gries with m key/count pairs uses 16m bytes. On unit streams its
+residual counts underestimate by at most floor(N/(m+1)), since each global
+decrement cancels m+1 arrivals. It can enumerate candidates too.
+Count-Min Sketch uses 8wd bytes for w columns and d rows of 64-bit cells,
+plus hash state. With independent rows of pairwise independent hashes,
+w = ceil(e/epsilon) and d = ceil(ln(1/delta)), a fixed point query on
+a nonnegative stream independent of the hashes overestimates by at most
+epsilon*N with probability at least 1-delta, for 0 < epsilon,delta < 1.
+It needs an external source of candidate IDs for enumeration.
+
+For m = 1024 and D = 1000000, these payloads are 16000000 bytes exact,
+24576 Space-Saving and 16384 Misra–Gries. At epsilon = 1/1024 and
+delta = 0.01, Count-Min uses 2784 × 5 × 8 = 111360 bytes. This compares
+similar additive scales. The guarantees, lookup costs and metadata differ.
+No merge operation is defined by this contract; combining independent summaries is outside its guarantees.
+"""
+
+[[relations]]
+kind = "alternative"
+target = "Misra–Gries summary"
+reason = "Misra–Gries decrements candidate counters on misses and may underestimate counts. Space-Saving replaces the minimum counter and reports upper bounds and inherited error intervals."
+
+[[relations]]
+kind = "alternative"
+target = "Count-Min Sketch"
+reason = "Count-Min Sketch estimates point frequencies with additive overestimation using hashed counters. Space-Saving stores candidate keys and can certify top-K results."
+
+[[relations]]
+kind = "alternative"
+target = "Lossy Counting"
+reason = "Lossy Counting evicts items in periodic batches using a threshold tied to the bucket count. Space-Saving updates a candidate on every stream arrival."
+
+[contract]
+inputs = """
+Create a fresh summary with capacity m. Process serial operations on the
+same state. Keys are unsigned 64-bit integers compared by numeric value.
+Each update supplies a key and optionally a positive integer weight w.
+N is total accepted weight, initially zero. Queries supply a key, an
+absolute nonnegative integer threshold t, or an integer output length k.
+Keys, weights, thresholds and totals fit uint64. Capacity fits uint32.
+
+Each fixture creates a fresh summary with m, replays the events array
+in order and then executes the named operation using remaining fields.
+An event is a key for unit weight or [key,weight]. Integers above
+9007199254740991 use unsigned decimal strings in fixtures only.
+"""
+outputs = """
+update returns the new N. estimate returns [lower,upper] for the queried
+key. A report row is [key,lower,upper]. frequent returns {certain,possible,
+complete}, where the first two fields are disjoint row arrays in permanent
+slot order. complete certifies that no untracked key can exceed t.
+top-k returns {rows,membership,ordered}. Rows sort by decreasing upper,
+then increasing numeric key. The booleans certify the true top set and
+the entire returned ranking, respectively. False means unproven.
+All query results are independent snapshots.
+"""
+preconditions = ["Use a valid initialized summary for each operation. Events are insertions only. Key identity is stable across the stream."]
+postconditions = ["Each successful update adds exactly w to N and maintains at most m distinct live keys.", "Queries do not change the summary. Reported intervals include the true cumulative weight at that prefix.", "The same ordered events and capacity yield identical results regardless of map layout."]
+errors = ["Reject invalid creation capacity as invalid-capacity. Reject an invalid key as invalid-key, then an invalid weight as invalid-weight. Reject invalid t or k as invalid-threshold or invalid-k respectively.", "If w > UINT64_MAX - N, return counter-overflow before mutation. Reject storage or index exhaustion as resource-exhausted. On failure leave existing state unchanged and publish no partial result."]
+edge_cases = ["An empty summary returns [0,0] for every valid key and empty, fully certified reports.", "With m = 1 each new distinct key takes the only slot. Its lower bound begins at its incoming weight.", "At equality with t a key is outside the strict heavy-hitter definition. k = 0 returns an empty certified ranking. If fewer than k slots are live, return every live key.", "A full summary that has never evicted still knows all keys exactly. The first eviction permanently ends that special case."]
+freedom = ["Choose an index, heap or equivalent minimum structure that preserves the specified total orders. The positive integer weighted extension may be implemented by repeating adjacent unit updates after checking the entire weight for overflow."]
+accuracy = """
+Let f(x) be true cumulative weight. A live slot with estimate c and inherited
+error e satisfies c-e <= f(x) <= c. Let M be zero if fewer than m slots
+are live and otherwise the minimum c. Let B be zero until the first
+eviction and M thereafter. An untracked key satisfies 0 <= f(x) <= B.
+For all slots e <= M <= floor(N/m). These deterministic bounds hold
+simultaneously after every prefix, including weighted updates.
+
+Every key with f(x) > B is tracked. In particular f(x) > N/m suffices.
+For a strict fractional threshold f(x) > phi*N with 0 < phi <= 1, use
+t = floor(phi*N) and m >= ceil(1/phi) for complete candidate recall.
+Compute rational thresholds with widened integer arithmetic. For inclusive
+f(x) >= T with positive integer T, use t = T-1 and require B < T for
+the same completeness certificate. The stated strict cutoff is a sufficient condition.
+No unconditional exact top-K guarantee follows from k <= m.
+"""
+
+[[parameters]]
+id = "m"
+type = "integer"
+meaning = "Fixed number of slots reserved at creation."
+min = 1
+max = 4294967295
+guidance = "For additive uncertainty at most epsilon*N choose m >= ceil(1/epsilon). Reserve additional slots when rank gaps are small."
+
+[[parameters]]
+id = "w"
+type = "integer"
+meaning = "Positive mass of one update, expressed in the same units as N. The fixture field is weight."
+min = 1
+default = 1
+guidance = "Use one for events or positive integers for aggregate quantities. The uint64 bound and remaining total capacity also apply."
+
+[[parameters]]
+id = "t"
+type = "integer"
+meaning = "Strict lower cutoff in cumulative weight units for frequent. Must fit uint64."
+min = 0
+
+[[parameters]]
+id = "k"
+type = "integer"
+meaning = "Number of estimated leaders requested, at most m."
+min = 0
+
+[method]
+state = """
+Initially N = 0, s = 0 live slots, evicted = false. Reserve m slots
+numbered 0 through m-1. A live slot holds (key,c,e). Map each live key
+to its permanent slot. A binary min-heap of live slot IDs orders by
+(c,slot ID) ascending. Maintain the inverse heap position for every live
+slot. Swapping heap nodes never moves slot identities.
+"""
+steps = """
+UPDATE(x,w=1):
+    Validate arguments and check the new total before changing state.
+    If x is live:
+        Add w to its estimate. Keep its error. Sift its heap node down.
+    Else if s < m:
+        Use slot s and increment s. Install (x,w,0).
+        Index x and insert its slot into the heap by sifting up.
+    Else:
+        Take the root slot j. Save a = c[j].
+        Remove its old key from the index.
+        Install (x,a+w,a) in slot j and index x there.
+        Set evicted = true. Sift the root down.
+    Add w to N and return N.
+
+For each query read B from the eviction flag and heap root.
+ESTIMATE(x): return [c-e,c] if indexed, otherwise [0,B].
+FREQUENT(t): scan live slots by ascending ID. Emit the row to certain
+    if c-e > t, else to possible if c > t. Omit all other rows.
+    Set complete = (B <= t).
+TOP-K(k): order a snapshot of live rows by (-upper,key), using descending
+    comparison without negating unsigned values. Take h = min(k,s) rows.
+    If h = 0 return empty rows with both flags true.
+    Let R be the largest upper among excluded rows, or 0 if none.
+    Set membership = (minimum selected lower > max(B,R)).
+    Set ordered = membership AND every adjacent pair in selected order
+    satisfies lower(left) > upper(right).
+    Return rows and both flags. Strict inequalities deliberately leave
+    exact ties uncertified even though key order makes output repeatable.
+"""
+correctness = """
+The sum of live estimates grows by w in every branch, so it equals N.
+While space remains the summary is exact. Once full the minimum M cannot
+decrease because every modified count increases. Thus M <= floor(N/m).
+On eviction the victim's true mass is at most the old minimum a. The
+incoming untracked key had mass between zero and a, so after its arrival
+its true mass lies in [w,a+w]. The new error a is at most the new M.
+Other missing keys keep their bound. Hits raise both interval endpoints
+and the true mass equally. This proves the intervals by induction.
+After the first unit of a positive integer batch the key is tracked, so
+all remaining units are hits. The batched update has the same slot state.
+
+The threshold test separates certain, ambiguous and impossible tracked
+keys. B bounds all missing competitors. If every selected lower exceeds
+all outside uppers, no outsider can enter that set. Strict separation
+between adjacent rows then proves the complete order. These tests are
+sufficient and can conservatively decline to certify a correct answer.
+Each heap repair moves one level per step. All queries traverse finite
+snapshots or indexes, independent of stream lifetime.
+"""
+pitfalls = ["Never wrap, saturate or silently halve counters. Those choices invalidate the stated full-prefix bounds.", "Do not subtract a victim’s error before transferring its estimate.", "Threshold completeness concerns coverage. Possible rows still require verification.", "Do not destructively pop the live minimum heap to obtain leaders."]
+optimizations = ["Reserve slot and index space before updates. Keep the inverse position array current on every heap swap.", "For small k retain the best k rows in a temporary worst-first heap, tracking the maximum upper of discarded rows including displaced candidates. Sort the survivors for output.", "For unit weights an ordered list of count buckets allows adjacent count moves. Preserve lowest-slot eviction with an ordered slot set per bucket. An arbitrary bucket member changes the tie rule."]
+implementation_notes = ["N bounds every estimate, so checking N+w also protects a+w. Use checked allocation products and index arithmetic.", "For indefinite operation choose arbitrary-precision counts with growing byte cost or explicitly begin a new epoch at a documented boundary. A reset changes the reporting horizon.", "An exact replay over the same prefix can resolve ambiguous candidates. When complete is false, recounting only tracked keys can miss qualifying identities."]
+example = """
+With m = 2, process A,A,B,C where A=1, B=2, C=3. B loses its slot
+to C. Both live estimates are 2, but A has interval [2,2] and C has
+[1,2]. At t = 1 only A is certain. C is possible and the missing-key
+bound is 2. The estimated leader A is not yet certified. One more A
+raises its interval to [3,3], proving first place against both C and
+every missing key. The prior result was correct but the bounds overlapped.
+"""
+
+[[invariants]]
+id = "mass"
+statement = "The sum of live estimates equals N. Each live slot satisfies 0 <= e < c and e <= M."
+when = "After initialization and every committed update."
+
+[[invariants]]
+id = "coverage"
+statement = "Tracked frequencies lie in [c-e,c]. Untracked frequencies lie in [0,B]. B <= M <= floor(N/m)."
+when = "At every operation boundary."
+
+[[invariants]]
+id = "index"
+statement = "The map, heap and live slots are in bijection. Inverse positions undo heap indexing. For s > 0 the root minimizes (estimate,permanent slot ID)."
+when = "Before and after every operation."
+
+[[operations]]
+id = "update"
+behavior = "Apply one insertion of key with optional weight and return the total accepted mass."
+invariants = ["mass", "coverage", "index"]
+
+[[operations]]
+id = "estimate"
+behavior = "Return the frequency interval for key, including keys that have never appeared."
+invariants = ["coverage", "index"]
+
+[[operations]]
+id = "frequent"
+behavior = "Report tracked keys certainly or possibly above t, together with the coverage certificate."
+invariants = ["coverage"]
+
+[[operations]]
+id = "top-k"
+behavior = "Return up to k estimated leaders and separate certificates for membership and order."
+invariants = ["coverage"]
+
+[complexity]
+symbols = ["m = capacity", "s = live slots", "h = min(k,s)", "r = emitted threshold rows"]
+model = "Fixed-width word RAM, preallocated indexed binary heap and bounded-load hash index with expected constant lookup under well-dispersed keys. Hash collisions may require a linear scan. Snapshot sorting uses worst-case O(s log(s+1)) comparisons."
+space = "O(m) persistent words, including index, heap and inverse positions. O(1) scratch for updates and point queries, O(r) threshold output, O(s) snapshot for ranking plus O(h) output. Excludes the input stream."
+reason = "A hit or replacement repairs one heap path. Threshold reports inspect each slot. Ranking sorts one snapshot. Provisioning and clearing fixed storage can cost O(m) once at creation."
+
+[[costs]]
+operation = "update"
+worst = "O(m) with pathological hash collisions, or O(log(m+1)) with a balanced key tree"
+typical = "O(log(s+2)) expected upper bound with hashing. Many hits need no heap swaps. Batch weight does not multiply heap work."
+
+[[costs]]
+operation = "estimate"
+worst = "O(m) with pathological hash collisions"
+typical = "O(1) expected with hashing and direct root access."
+
+[[costs]]
+operation = "frequent"
+worst = "O(s+1)"
+typical = "One slot scan plus r row writes, O(s+1)."
+
+[[costs]]
+operation = "top-k"
+worst = "O(1 + s log(s+1))"
+typical = "Full sorting depends on live capacity. A bounded selection heap takes O(1 + s log(h+1)) for h > 0. Return immediately for k = 0."
+
+[[performance]]
+id = "stream"
+operation = "update"
+basis = "analytical"
+workload = "One million unit arrivals, m = 1024. Compare repeated hits on one key with a stream of unique keys."
+environment = "Single CPU thread, preallocated 64-bit slot fields, 32-bit heap IDs and inverse positions, separate hash index."
+expectation = "Repeated hits on one key stay in a one-node heap. Unique traffic fills the summary and forces almost one map removal and insertion per subsequent arrival."
+bottlenecks = ["Key-index churn and dependent loads during heap repair."]
+sensitivity = "Skew reduces evictions. Larger m increases the working set and maximum repair depth."
+comparison = "An exact map grows to one million entries for unique arrivals. Space-Saving retains 1024."
+evidence = "1024 × (24 + 4 + 4) = 32768 bytes before the map. At most ten heap edges per repair. Unique input triggers 998976 evictions."
+limitations = "Payload and operation counts only. Excludes index capacity, allocation overhead and cache effects."
+
+[[observations]]
+scenario = "stream"
+metric = "memory"
+unit = "bytes"
+statistic = "capacity"
+value = 32768
+scope = "Reserved slots, heap IDs and inverse positions only."
+
+[[performance]]
+id = "lookup"
+operation = "estimate"
+basis = "analytical"
+workload = "10000 key queries after a full summary with m = 1024 and at least one eviction. Exactly half the queries hit."
+environment = "Single CPU core with a resident open-addressed index and array-backed slots."
+expectation = "Queries avoid heap traversal. Misses can reuse the same root, while hits fetch scattered slot records."
+bottlenecks = ["Hash probe chains and dependent slot fetches."]
+sensitivity = "A higher table load or a larger key index increases miss cost."
+comparison = "A five-row Count-Min Sketch performs five counter lookups per key. The summary uses one dictionary search, which may itself require several probes."
+evidence = "10000 dictionary searches, 5000 hit intervals and 5000 untracked bounds versus 50000 sketch cell lookups."
+limitations = "Logical accesses do not predict elapsed time. Sketch cells can be fetched in parallel."
+
+[[performance]]
+id = "threshold"
+operation = "frequent"
+basis = "analytical"
+workload = "A full 1024-slot summary scanned once per reporting interval with 20 rows above the estimated cutoff."
+environment = "Single thread, sequential array of 24-byte slots and packed 24-byte result rows."
+expectation = "A short sequential scan has predictable input traffic even when few keys qualify."
+bottlenecks = ["Slot bandwidth and allocation of returned rows."]
+sensitivity = "Lowering t can increase output to every slot without reducing input work."
+comparison = "Scanning an exact map of one million distinct keys must examine one million entries without a secondary index."
+evidence = "1024 × 24 = 24576 bytes of slot payload and 20 × 24 = 480 bytes of row payload."
+limitations = "Excludes object headers and cache-line rounding. Completeness depends on B."
+
+[[performance]]
+id = "leaders"
+operation = "top-k"
+basis = "analytical"
+workload = "Request ten leaders from 65536 live slots after a long stream."
+environment = "One CPU thread with 24-byte packed snapshot rows."
+expectation = "A temporary ten-row heap reduces scratch storage and avoids fully sorting a large snapshot. Full sorting can be preferable when nearly every row is requested."
+bottlenecks = ["Snapshot copying, comparisons and movement of rows."]
+sensitivity = "Many tied estimates increase key comparisons. Small gaps reduce the chance of a certified order."
+comparison = "The full snapshot and bounded selection versions inspect the same live slots. Only the former materializes every row."
+evidence = "65536 × 24 = 1572864 bytes for a full snapshot versus 240 bytes of retained row payload for ten candidates."
+limitations = "Excludes temporary metadata and final output. No latency measurements."
+
+[[checks]]
+id = "fixtures"
+operations = ["update","estimate","frequent","top-k"]
+kind = "example"
+cases = ["increment","weighted","empty","victim","return","batch","uncertain","complete","boundary","leader","set-only","zero","capacity","weight","limit","overflow"]
+procedure = "Start each case from an empty summary, replay events and execute the named operation. Compare keys numerically and arrays in order."
+acceptance = "Require exact agreement with every expected value or error."
+
+[[checks]]
+id = "prefix-bounds"
+operations = ["update","estimate","frequent","top-k"]
+kind = "numerical"
+invariants = ["mass","coverage","index"]
+procedure = """
+For capacities 1 through 3 enumerate streams of lengths 0 through 5
+over keys 0,1,2 and weights 1,2. Keep an exact map and a linear slot
+reference using the smallest (count,slot) victim. At each prefix inspect
+all slots, query keys 0 through 3, test thresholds 0 through N and all
+k from 0 through m. Also expand each weighted stream into adjacent units.
+"""
+acceptance = """
+Require identical slot records for batched and expanded events, estimate
+sum N and interval coverage for every key. All certain keys must qualify.
+If complete, every true heavy hitter must occur in the two report arrays.
+Every true frequency above N/m must be tracked. For every true membership
+flag compare selected keys with the exact leading set. For every true
+ordered flag compare the full sequence with exact descending frequency
+and ascending key. No tolerance for a false certificate.
+"""
+
+[[checks]]
+id = "atomicity"
+operations = ["update","estimate"]
+kind = "recovery"
+procedure = "At capacity one, insert key 7 with weight UINT64_MAX. Attempt an additional unit for key 8, then query both keys."
+acceptance = "Reject the second update as counter-overflow. Key 7 remains exact at UINT64_MAX and key 8 remains [0,0]."
+
+[[sources]]
+id = "space-saving"
+kind = "paper"
+title = "Efficient Computation of Frequent and Top-k Elements in Data Streams"
+authors = ["Ahmed Metwally","Divyakant Agrawal","Amr El Abbadi"]
+year = 2005
+locator = "https://cs.ucsb.edu/index.php/research/tech-reports/2005-23"
+note = "Original frequent-item and top-k method. The certificate tests here are deliberately conservative."
+
+[[sources]]
+id = "misra-gries"
+kind = "paper"
+title = "Finding Repeated Elements"
+authors = ["Jayadev Misra","David Gries"]
+year = 1982
+locator = "Science of Computer Programming, volume 2, issue 2, pages 143–152."
+note = "Comparison uses m live counters and cancellation groups of m+1."
+
+[[sources]]
+id = "count-min"
+kind = "paper"
+title = "An Improved Data Stream Summary: The Count-Min Sketch and its Applications"
+authors = ["Graham Cormode","S. Muthukrishnan"]
+year = 2005
+locator = "https://doi.org/10.1016/j.jalgor.2003.12.001"
+note = "Point-query guarantees for nonnegative streams."
+
+[[cases]]
+id = "increment"
+operation = "update"
+input = '{"m":2,"events":[1,2],"key":1}'
+expected = '3'
+
+[[cases]]
+id = "weighted"
+operation = "update"
+input = '{"m":2,"events":[1,2],"key":3,"weight":5}'
+expected = '7'
+
+[[cases]]
+id = "empty"
+operation = "estimate"
+input = '{"m":3,"events":[],"key":9}'
+expected = '[0,0]'
+
+[[cases]]
+id = "victim"
+operation = "estimate"
+input = '{"m":2,"events":[1,2,3],"key":1}'
+expected = '[0,1]'
+
+[[cases]]
+id = "return"
+operation = "estimate"
+input = '{"m":2,"events":[1,2,3,1],"key":1}'
+expected = '[1,2]'
+
+[[cases]]
+id = "batch"
+operation = "estimate"
+input = '{"m":2,"events":[[1,3],[2,2],[3,5]],"key":3}'
+expected = '[5,7]'
+
+[[cases]]
+id = "uncertain"
+operation = "frequent"
+input = '{"m":2,"events":[1,1,2,3],"t":1}'
+expected = '{"certain":[[1,2,2]],"possible":[[3,1,2]],"complete":false}'
+
+[[cases]]
+id = "complete"
+operation = "frequent"
+input = '{"m":2,"events":[1,1,2,3,1],"t":2}'
+expected = '{"certain":[[1,3,3]],"possible":[],"complete":true}'
+
+[[cases]]
+id = "boundary"
+operation = "frequent"
+input = '{"m":2,"events":[1,2],"t":1}'
+expected = '{"certain":[],"possible":[],"complete":true}'
+
+[[cases]]
+id = "leader"
+operation = "top-k"
+input = '{"m":2,"events":[1,1,2,3,1],"k":1}'
+expected = '{"rows":[[1,3,3]],"membership":true,"ordered":true}'
+
+[[cases]]
+id = "set-only"
+operation = "top-k"
+input = '{"m":3,"events":[2,1,2,1,3],"k":2}'
+expected = '{"rows":[[1,2,2],[2,2,2]],"membership":true,"ordered":false}'
+
+[[cases]]
+id = "zero"
+operation = "top-k"
+input = '{"m":1,"events":[1,2],"k":0}'
+expected = '{"rows":[],"membership":true,"ordered":true}'
+
+[[cases]]
+id = "capacity"
+operation = "update"
+input = '{"m":0,"events":[],"key":1}'
+error = "invalid-capacity"
+
+[[cases]]
+id = "weight"
+operation = "update"
+input = '{"m":1,"events":[],"key":7,"weight":0}'
+error = "invalid-weight"
+
+[[cases]]
+id = "limit"
+operation = "top-k"
+input = '{"m":2,"events":[],"k":3}'
+error = "invalid-k"
+
+[[cases]]
+id = "overflow"
+operation = "update"
+input = '{"m":1,"events":[[7,"18446744073709551615"]],"key":8}'
+error = "counter-overflow"

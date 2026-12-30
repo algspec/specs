@@ -1,0 +1,428 @@
+[spec]
+format = "1.2"
+format_url = "https://algspec.org/formats/1.2/"
+id = "simple-scalable-fifo"
+version = "1.0.1"
+canonical_url = "https://algspec.org/specs/simple-scalable-fifo-1.0.1.toml"
+title = "S3-FIFO — Simple, scalable FIFO cache eviction"
+summary = "Keep frequently requested objects without moving them on every hit. Three FIFO queues give new objects a short trial, remember recent rejections and let reused objects survive multiple eviction passes."
+status = "draft"
+language = "en"
+updated = "2026-12-30"
+change = "Migrate to format 1.2. Add discovery metadata and capability metadata for variable-size entries, admission, expiration and concurrency; declare the Window TinyLFU link once from that entry for generated backlinks. Preserve eviction behavior, evidence and cases."
+authors = ["AlgSpec contributors"]
+license = "CC0-1.0"
+origin = "Based on Yang et al., SOSP 2023, Section 4 and Algorithm 1. This serial, equal-size profile fixes rounding, exact ghost IDs and a single-victim eviction loop. It reselects a queue after each promotion instead of nesting main eviction inside a continuing small-queue sweep. These choices can change traces relative to other S3-FIFO implementations."
+
+[classification]
+kind = "algorithm"
+domains = ["caching", "databases", "storage", "content-delivery"]
+tasks = ["cache-eviction", "cache-admission", "cache-replacement"]
+techniques = ["fifo", "ghost-queue", "saturating-counter", "lazy-promotion"]
+inputs = ["request-stream", "object-id"]
+access = ["streaming", "in-memory", "random-access"]
+execution = ["serial"]
+properties = ["deterministic", "exact", "online", "mutable", "incremental"]
+aliases = ["S3-FIFO", "S3FIFO", "Simple and scalable cache eviction with three static FIFO queues"]
+tags = ["scan-resistance", "one-hit-wonders", "cache-pollution", "second-chance"]
+resources = ["memory", "latency", "cpu", "bandwidth"]
+maturity = "established"
+
+[discovery]
+problems = ["Keep frequently reused cache objects while resisting one-pass scans", "Limit cache metadata writes on every hit in a high-throughput service", "Choose which object to evict when a cache reaches capacity"]
+search_terms = ["cache eviction algorithm", "scan resistant cache", "S3 FIFO cache", "three queue cache policy", "one hit wonder filtering"]
+common_applications = ["Database page and buffer pool caches", "CDN and edge object caches", "Application-level object caches", "Storage read caches"]
+
+[capabilities]
+supports_time_windows = false
+supports_out_of_order_events = false
+supports_variable_size_entries = false
+supports_admission_control = false
+supports_entry_pinning = false
+supports_per_entry_expiration = false
+supports_memory_budget = false
+supports_expiration = true
+supports_checkpoint_resume = false
+supports_capacity_growth = false
+supports_concurrent_reads = false
+supports_concurrent_writes = false
+supports_concurrent_read_write = false
+
+[assessment]
+applications = ["Protect repeatedly accessed database pages from scans through unrelated pages.", "Cache objects in a service where many keys appear once and repeated hits make strict recency updates expensive.", "Replay request logs to estimate eviction behavior before changing a production cache."]
+avoid = ["Prefer plain FIFO when almost no keys repeat and policy metadata is costly.", "Evaluate LRU for short recency bursts with rapidly changing hot sets.", "Use a different policy or explicit maintenance budget when every admission needs a strict small latency bound."]
+strengths = ["A resident hit never changes queue order. A saturated hit needs no policy write.", "An exact ghost entry preserves evidence of recent demand without retaining the payload.", "An isolated scan primarily recycles the small queue once useful objects have reached the main queue."]
+drawbacks = ["Ghost keys and their index cost space.", "A miss can scan many entries even when the average policy cost is low.", "The fixed split and short history can miss reuse patterns outside the ghost horizon."]
+implementation = "moderate"
+difficulty_reason = "The serial policy uses simple queues, but ghost expiration order, queue transfers, counter resets and resident indexing must agree at each transition."
+failure_modes = ["Counting a ghost return as a hit hides a backing-store read.", "Promoting on the first resident hit changes scan filtering.", "Sharing a stale entry pointer across eviction can increment a different object's counter."]
+supersession = "unknown"
+selection_advice = "Compare equal resident capacity first, then equal total memory including keys and metadata. Measure miss ratio, backend cost, admission tail latency and scaling separately. Fewer policy writes alone cannot predict end-to-end speed. This profile charges one equal-size slot per resident; ghost IDs are retired automatically by the bounded ghost window while resident entries are evicted by policy rather than per-entry expiration."
+
+[[relations]]
+kind = "alternative"
+target = "FIFO"
+reason = "Uses insertion order alone. It has no hit-side writes or ghost history and can evict a heavily reused object on schedule."
+
+[[relations]]
+kind = "alternative"
+target = "Least recently used (LRU)"
+reason = "Tracks exact recency. A conventional linked implementation moves non-front hits and can discard a complete hot set during a long scan."
+
+[[relations]]
+kind = "alternative"
+target = "CLOCK"
+reason = "Defers work with a reference bit and a sweeping hand. It lacks the separate trial and ghost queues of this profile."
+
+[contract]
+inputs = "A fixed positive resident capacity C in equal-size slots and an ordered stream of requests for immutable, nonnegative signed-64-bit integer object IDs. Each request represents a successful read-through access. Start empty."
+outputs = "For each request return (status,victim). Status is hit for a resident lookup, ghost for a miss admitted directly to M from surviving ghost history, or cold for any other miss. Victim is the one evicted resident ID, or null if none. Both miss statuses require fetching the object."
+preconditions = ["Serialize complete requests. The policy receives a stable ID with consistent equality. The caller owns backing-store access, payload lifetime and any required writeback."]
+postconditions = ["The requested ID is resident on success. A hit preserves both FIFO orders and changes at most its own counter.", "Every successful miss at full capacity replaces exactly one resident. A miss with spare capacity displaces none.", "A ghost stores only the ID. Expiring ghost metadata never counts as evicting a resident."]
+errors = ["Reject invalid capacity with invalid-capacity at initialization and out-of-domain keys with invalid-key before lookup.", "If required storage cannot be reserved return resource-unavailable without changing policy state. For read-through integration, resolve a failed load before committing the miss. A failed load leaves the policy unchanged."]
+edge_cases = ["At C=1 the small target is one and the ghost limit is zero. Repeated hits saturate normally. A promotion may be followed immediately by eviction of that same promoted object.", "A repeated key absent from retained history is cold even if requested long ago.", "If making room expires the requested ghost, the status is cold. A hit never causes eviction, even at capacity."]
+freedom = ["Use any exact index and queue representation supporting the specified order. Lookup, insertion and eviction are internal stages of one access. No independent peek, invalidation or resizing behavior is implied."]
+
+[[parameters]]
+id = "capacity"
+type = "integer"
+min = 1
+meaning = "C, the maximum number of equal-sized resident objects across S and M. Ghost entries consume metadata outside this payload budget."
+guidance = "Reserve room for C resident entries and C-ceil(C/10) ghost IDs plus indexing overhead. The 10% target, two-hit promotion threshold and counter ceiling of three are fixed for this profile."
+
+[method]
+state = """
+S holds probationary residents. M holds main residents. G holds ghost IDs.
+All queues start empty. Lists and examples run from oldest to newest.
+A resident record contains its ID and a frequency counter f in 0..3.
+Index each ID to its queue and record, supporting exact lookup and removal.
+
+Let T = floor(C/10) + indicator(C mod 10 != 0), H = C - T.
+The nominal budgets are T for S and H for M. Only the combined resident
+limit C and ghost limit H are hard bounds. S may fill the entire cache
+during warm-up. M may temporarily or persistently exceed H.
+"""
+steps = """
+ACCESS(x)
+    validate x
+    if x is resident in S or M:
+        if x.f < 3: x.f = x.f + 1
+        return (hit, null)
+    ensure a successful load and reserve resources before committing
+    victim = null
+    if size(S) + size(M) == C:
+        victim = EVICT_ONE()
+    if x in G:
+        unlink x from G
+        append (x,0) to M
+        return (ghost, victim)
+    append (x,0) to S
+    return (cold, victim)
+
+EVICT_ONE()
+    repeat:
+        if size(S) >= T:
+            (y,f) = remove oldest S resident
+            if f >= 2:
+                append (y,0) to M
+                continue
+            append y to G
+            if size(G) > H: discard oldest ghost
+            return y
+        else:
+            (y,f) = remove oldest M resident
+            if f > 0:
+                append (y,f-1) to M
+                continue
+            return y
+
+Update the index on every removal, transfer and append. Moving a resident
+retains its payload. Releasing a resident returns its ID exactly once.
+A main victim never enters G. When H=0, skip ghost storage entirely.
+A bounded full G may discard its oldest entry just before appending.
+The incoming object's initial fetch earns no counter credit.
+"""
+correctness = """
+Only a resident lookup supplies a hit. S promotion transfers an existing
+record and resets its credits. An S rejection releases one payload and
+preserves only its ID. Main reinsertion consumes one credit and changes
+no occupancy. A zero-credit main victim releases one payload. Unlinking a
+returning ghost before admission prevents duplicate identities.
+
+At full capacity, S below T implies M is nonempty since T <= C.
+Every nonterminal eviction step decreases the integer potential
+size(S) + sum of counters in M by one. It starts at most 3C, so at
+most 3C+1 resident inspections are needed. The final removal creates
+exactly one slot. Admission fills that slot or a previously unused slot.
+These facts establish capacity, termination and the reported victim by
+induction over requests. Exactness describes policy execution. The policy
+does not guarantee an optimal hit rate.
+"""
+pitfalls = ["Test f >= 2 in S and f > 0 in M. A single resident hit has different consequences in the two queues.", "Increment only below three. A two-bit increment before clamping can wrap.", "Check G after making room. Do not preserve a pre-eviction ghost decision.", "Keep S and M elastic. A separate hard 10% S ring cannot represent a cold start.", "Remove expired ghosts from the index. A ring with stale holes needs generation checks and bounded reclamation."]
+optimizations = ["Use stable slot indices and intrusive FIFO links with a preallocated hash index. A doubly linked G permits constant-time unlink of a returning ghost.", "Skip writes when f is already three. For serial execution, byte counters can simplify access relative to packed bit fields.", "Under a memory constraint replace full ghost keys with fingerprints only as a separately tested approximation. Collisions change admission decisions."]
+implementation_notes = [
+  "Read-through integration should reserve space or stage a load before eviction. A dirty victim may require writeback. Keep storage errors and retries outside the policy trace.",
+  "Optional byte-sized variant: use a byte budget B and T=ceil(B/10) bytes, positive immutable object weights and a separate fixed ghost-ID budget. Bypass an object larger than B without changing state. For each fitting miss repeat the same eviction steps while residentBytes > B-weight, selecting S by bytes and updating byte totals on transfers. Test G after all removals, return all victims in order and count both object misses and missed bytes. Variable weights can evict several small objects for one admission.",
+  "For exact concurrent use, a single lock around each complete policy transition gives a serial order. Stage slow loads outside the lock only with a recheck before committing. Suppress duplicate loads separately if needed. An atomic counter alone cannot protect an entry from reuse.",
+  "Sharding reduces shared queue contention but partitions capacity and changes victims. Treat each shard as a separate instance. Use safe record lifetimes and synchronize counters with removal. Compare equal shard counts, key mappings and memory budgets."
+]
+example = "With C=3, request A,B,C,D,B. D removes A from S and records A in G. B then hits in place with f=1. E rejects B, leaving G=[A,B]. Requesting B next rejects C, expires A and finds B still in G. B enters M with f=0. Requesting A instead at that last step would have been cold."
+
+[[invariants]]
+id = "ownership"
+statement = "Each ID appears in at most one queue. Indexed locations and queue records agree. Only S and M own payloads."
+when = "After initialization and every complete request."
+
+[[invariants]]
+id = "bounds"
+statement = "Resident count is at most C, ghost count at most H, and every resident counter lies in 0..3."
+when = "At every public operation boundary."
+
+[[invariants]]
+id = "progress"
+statement = "Every continuing eviction iteration preserves full occupancy and decreases size(S) plus the sum of M counters by one."
+when = "Between successive heads of the EVICT_ONE loop."
+
+[[operations]]
+id = "access"
+behavior = "Resolve one read, updating a hit in place or performing eviction if needed and admitting the missed key. Emit status and victim in request order."
+invariants = ["ownership", "bounds", "progress"]
+
+[complexity]
+symbols = ["C = resident capacity", "H = ghost capacity", "n = requests from empty state", "w = resident inspections in one request"]
+model = "Constant-time queue primitives and bounded-load hashing with expected constant-time operations. Assume a fixed preallocated index and constant-size keys. Exclude storage I/O, allocator stalls and synchronization."
+space = "O(C+H) metadata plus at most C payloads. O(1) auxiliary policy words per access. A staged load may need one extra payload."
+reason = "An access makes O(1+w) index and queue changes. Every promotion spends a previous S admission and every M reinsertion spends a previous hit. At most one terminal inspection occurs per miss. From empty, total inspections are bounded by 2n."
+ 
+[[costs]]
+operation = "access"
+best = "O(1) with a direct index hit"
+worst = "O(C) queue inspections, or O(C^2) total work if every hash operation degenerates to a linear search"
+typical = "A hit probes the index and performs at most one counter write. A miss can traverse a long run of credited residents."
+amortized = "O(1) expected policy work per request from empty under expected constant-time indexing. A nonempty initial state adds at most O(C) initial credits."
+io = "One logical load per cold or ghost miss. No payload read from backing storage on a resident hit. Dirty writeback is separate."
+
+[[performance]]
+id = "metadata"
+operation = "access"
+basis = "analytical"
+workload = "One million resident slots and 900000 ghost slots with 64-bit IDs, two packed counter bits per resident and full ghost occupancy."
+environment = "Single in-memory instance, tightly packed metadata arrays without alignment padding."
+expectation = "The ghost keys require 7.2 MB and the counters 0.25 MB. For very small payloads, history can be a significant share of total memory."
+bottlenecks = ["Random index probes and metadata cache misses.", "Saturated main queues can delay an individual admission."]
+sensitivity = "With 64-byte payloads these two fields add about 11.64% of resident payload bytes. Larger payloads dilute the overhead."
+comparison = "Plain FIFO requires neither field. CLOCK can use one bit per slot. A conventional linked LRU spends two links per entry, though S3-FIFO may also use links."
+evidence = "900000*8 + 1000000*2/8 = 7450000 bytes. Divide by 64000000 for the payload fraction."
+limitations = "Excludes resident keys, indices, queue positions, payload headers and synchronization. This is not total allocated memory."
+
+[[performance]]
+id = "parallel-readers"
+operation = "access"
+basis = "judgment"
+workload = "Concurrent integration with 16 readers, one million slots, 95% hits and frequent access to the same thousand keys."
+environment = "Shared-memory multicore CPU. Compare locked policy instances and equally sharded implementations with identical payload handling."
+expectation = "After hot counters saturate, S3-FIFO avoids most policy writes. Reduced list traffic can help when exact LRU hit promotion is the bottleneck. A common lock can still serialize all requests."
+bottlenecks = ["Lock ownership, false sharing and entry lifetime management.", "Miss bursts requiring queue scans and backend loads."]
+sensitivity = "A lower hit rate moves more work into eviction. Skew toward one shard can erase gains. Buffered recency maintenance can narrow the difference."
+comparison = "FIFO needs no hit update. CLOCK often needs only a reference bit. Exact linked LRU normally relinks hits. W-TinyLFU can combine recency changes with sketch writes, often buffered by production implementations."
+evidence = "Compare the data written per hit and the deferred eviction work. Yang et al. evaluate multithreaded implementations in their own environment."
+sources = ["yang","caffeine"]
+limitations = "Qualitative engineering prediction. No concurrent throughput measurements or lock-free guarantees for this serial profile."
+
+[[performance]]
+id = "scan"
+operation = "access"
+basis = "measured"
+workload = "Cold start, 100 resident slots, 10000 equal-cost requests. Repeat 25 rounds numbered j=0..24. Each round requests 0..39 in ascending order five times then 1000+200j through 1199+200j once each."
+environment = "Serial deterministic trace simulation in CPython 3.12 on x86-64 Linux. Count logical resident hits only."
+expectation = "S3-FIFO had 4960 hits and 5040 loads. Repeated passes build reuse before the scan. The main queue holds the working set while most scan entries pass through S."
+bottlenecks = ["Miss-driven load traffic if each miss fetches one payload.", "Policy CPU cost is outside this hit-count experiment."]
+sensitivity = "A scan without intervening reuse gives no policy a hit on novel keys. Shorter bursts may leave useful objects in S."
+comparison = "Resident hits out of 10000 in order: S3-FIFO 4960, FIFO 4000, LRU 4000, CLOCK 4000, W-TinyLFU reference profile 4960."
+evidence = "Count the requests already resident before each access. The traces and all baseline rules are defined in the policy-replay check."
+limitations = "One exact run on a synthetic trace, including warm-up. Equal resident counts allow different metadata budgets. No wall-clock, production cache or statistical generalization is implied."
+implementation = "AlgSpec serial trace simulator revision 1, Python 3.12, ordered dictionaries and a four-row frequency sketch"
+protocol = "Replay the complete workload once per policy using policy-replay. Include all requests and count neither ghost matches nor sketch matches as hits."
+runs = 1
+date = "2026-12-29"
+
+[[performance]]
+id = "skew"
+operation = "access"
+basis = "measured"
+workload = "Cold start, 100 resident slots, 10000 equal-cost requests. Start s=42. Before each request set s=(1664525*s+1013904223) mod 2^32. If s<3435973836 use (s>>16) mod 20, otherwise use 20+((s>>8) mod 2000)."
+environment = "Serial deterministic trace simulation in CPython 3.12 on x86-64 Linux. Count logical resident hits only."
+expectation = "S3-FIFO had 7988 hits and 2012 loads. The hot twenty keys fit comfortably. LRU, S3-FIFO and the windowed sketch policy finish within two hits of each other."
+bottlenecks = ["Miss-driven load traffic if each miss fetches one payload.", "Policy CPU cost is outside this hit-count experiment."]
+sensitivity = "The integer generator approximates an 80/20 request mixture. Changes in hot-set size or churn can reverse the ranking."
+comparison = "Resident hits out of 10000 in order: S3-FIFO 7988, FIFO 7546, LRU 7990, CLOCK 7973, W-TinyLFU reference profile 7989."
+evidence = "Count the requests already resident before each access. The traces and all baseline rules are defined in the policy-replay check."
+limitations = "One exact run on a synthetic trace, including warm-up. Equal resident counts allow different metadata budgets. No wall-clock, production cache or statistical generalization is implied."
+implementation = "AlgSpec serial trace simulator revision 1, Python 3.12, ordered dictionaries and a four-row frequency sketch"
+protocol = "Replay the complete workload once per policy using policy-replay. Include all requests and count neither ghost matches nor sketch matches as hits."
+runs = 1
+date = "2026-12-29"
+
+[[performance]]
+id = "cycle"
+operation = "access"
+basis = "measured"
+workload = "Cold start, 100 resident slots, 10000 equal-cost requests. Request i mod 101 for i=0..9999 in order."
+environment = "Serial deterministic trace simulation in CPython 3.12 on x86-64 Linux. Count logical resident hits only."
+expectation = "S3-FIFO had 9194 hits and 806 loads. The cycle exceeds capacity by one. FIFO, LRU and the specified CLOCK evict the next needed object. Ghost admissions let S3-FIFO retain a subset across passes."
+bottlenecks = ["Miss-driven load traffic if each miss fetches one payload.", "Policy CPU cost is outside this hit-count experiment."]
+sensitivity = "A cycle of 100 fits after warm-up. A much longer cycle can outlast ghost history."
+comparison = "Resident hits out of 10000 in order: S3-FIFO 9194, FIFO 0, LRU 0, CLOCK 0, W-TinyLFU reference profile 9001."
+evidence = "Count the requests already resident before each access. The traces and all baseline rules are defined in the policy-replay check."
+limitations = "One exact run on a synthetic trace, including warm-up. Equal resident counts allow different metadata budgets. No wall-clock, production cache or statistical generalization is implied."
+implementation = "AlgSpec serial trace simulator revision 1, Python 3.12, ordered dictionaries and a four-row frequency sketch"
+protocol = "Replay the complete workload once per policy using policy-replay. Include all requests and count neither ghost matches nor sketch matches as hits."
+runs = 1
+date = "2026-12-29"
+
+[[observations]]
+scenario = "scan"
+metric = "error-rate"
+unit = "fraction"
+statistic = "single"
+value = 0.504
+scope = "Fraction of the 10000 scan requests that were resident misses (loads) for S3-FIFO."
+
+[[observations]]
+scenario = "skew"
+metric = "error-rate"
+unit = "fraction"
+statistic = "single"
+value = 0.2012
+scope = "Fraction of the 10000 skew requests that were resident misses (loads) for S3-FIFO."
+
+[[observations]]
+scenario = "cycle"
+metric = "error-rate"
+unit = "fraction"
+statistic = "single"
+value = 0.0806
+scope = "Fraction of the 10000 cycle requests that were resident misses (loads) for S3-FIFO."
+
+[[checks]]
+id = "examples"
+kind = "example"
+operations = ["access"]
+cases = ["empty-fill","promotion","one-hit","ghost","expire","saturation","tiny","round-up","bad-key","bad-capacity"]
+procedure = "Start empty at capacity c. Process keys left to right. Results are [status,victim] pairs. Record final s and m as [ID,counter] pairs and g as IDs, oldest first. For errors validate before commitment."
+acceptance = "Match every status, victim, queue order and counter, or the specified error category."
+
+[[checks]]
+id = "exhaustive"
+kind = "differential"
+operations = ["access"]
+invariants = ["ownership","bounds","progress"]
+procedure = "For capacities 1 through 4 enumerate all sequences of lengths 0 through 7 over IDs 0 through 3. Compare an indexed implementation with a linear-list reference that scans for membership and physically rotates M. Check after each prefix. Count resident inspections and track the potential at every continuing eviction iteration."
+acceptance = "Every result and complete queue state agree. No duplicate ID occurs. The resident size never exceeds C, G never exceeds H, counters stay in 0..3, each continuation drops potential by one and no access inspects more than 3C+1 residents."
+
+[[checks]]
+id = "policy-replay"
+kind = "benchmark"
+operations = ["access"]
+procedure = """
+Use the three performance traces scan, skew and cycle. Begin each run empty.
+Report hits before mutation. FIFO and LRU admit all misses at the newest end
+and evict the oldest at capacity. Only LRU moves hits to newest. CLOCK uses
+an ordered circular queue. Set the bit on every admission or hit. On a full
+miss rotate each oldest one-bit entry to newest with bit cleared until a
+zero-bit entry is removed, then append the newcomer.
+
+For the W-TinyLFU comparison use this fixed, simplified variant. Maintain
+a one-entry LRU window and a 99-entry segmented LRU main area with at most
+79 protected entries. Start four arrays of 1024 four-bit counters at zero.
+For key x, in successive rows use multipliers 2654435761, 2246822519,
+3266489917 and 668265263. Index by the high ten bits of the low 32 bits
+of x times that row's multiplier. Before policy processing, increment the
+four addressed counts up to 15. After every 1000th incremented request
+halve every counter rounding down before comparing candidates. Estimate
+frequency by the minimum of the four counts. No separate doorkeeper.
+
+On a protected hit refresh recency. Promote a probation hit to protected
+MRU, demoting protected LRU to probation MRU if necessary. A window hit
+stays there. On a miss replace the window. Its displaced entry enters
+probation MRU if main has room. Otherwise admit it only if its estimate
+strictly exceeds that of probation LRU, replacing that victim. This fixed
+window and sketch are experimental choices, not a Caffeine configuration.
+"""
+acceptance = "In S3-FIFO, FIFO, LRU, CLOCK, W-TinyLFU order require scan [4960,4000,4000,4000,4960], skew [7988,7546,7990,7973,7989] and cycle [9194,0,0,0,9001] hits. Each hit count plus load count equals 10000."
+
+[[cases]]
+id = "empty-fill"
+operation = "access"
+input = '{"c":3,"keys":[1,2,3]}'
+expected = '{"results":[["cold",null],["cold",null],["cold",null]],"s":[[1,0],[2,0],[3,0]],"m":[],"g":[]}'
+
+[[cases]]
+id = "promotion"
+operation = "access"
+input = '{"c":3,"keys":[1,1,1,2,3,4]}'
+expected = '{"results":[["cold",null],["hit",null],["hit",null],["cold",null],["cold",null],["cold",2]],"s":[[3,0],[4,0]],"m":[[1,0]],"g":[2]}'
+
+[[cases]]
+id = "one-hit"
+operation = "access"
+input = '{"c":3,"keys":[1,1,2,3,4]}'
+expected = '{"results":[["cold",null],["hit",null],["cold",null],["cold",null],["cold",1]],"s":[[2,0],[3,0],[4,0]],"m":[],"g":[1]}'
+
+[[cases]]
+id = "ghost"
+operation = "access"
+input = '{"c":3,"keys":[1,2,3,4,2,5,2]}'
+expected = '{"results":[["cold",null],["cold",null],["cold",null],["cold",1],["hit",null],["cold",2],["ghost",3]],"s":[[4,0],[5,0]],"m":[[2,0]],"g":[3]}'
+
+[[cases]]
+id = "expire"
+operation = "access"
+input = '{"c":3,"keys":[1,2,3,4,2,5,1]}'
+expected = '{"results":[["cold",null],["cold",null],["cold",null],["cold",1],["hit",null],["cold",2],["cold",3]],"s":[[4,0],[5,0],[1,0]],"m":[],"g":[2,3]}'
+
+[[cases]]
+id = "saturation"
+operation = "access"
+input = '{"c":3,"keys":[1,2,3,4,1,1,1,1,1,3,3,4,4,5]}'
+expected = '{"results":[["cold",null],["cold",null],["cold",null],["cold",1],["ghost",2],["hit",null],["hit",null],["hit",null],["hit",null],["hit",null],["hit",null],["hit",null],["hit",null],["cold",3]],"s":[[5,0]],"m":[[4,0],[1,2]],"g":[2]}'
+
+[[cases]]
+id = "tiny"
+operation = "access"
+input = '{"c":1,"keys":[1,1,1,1,1,2]}'
+expected = '{"results":[["cold",null],["hit",null],["hit",null],["hit",null],["hit",null],["cold",1]],"s":[[2,0]],"m":[],"g":[]}'
+
+[[cases]]
+id = "round-up"
+operation = "access"
+input = '{"c":11,"keys":[0,1,2,3,4,5,6,7,8,9,10,0,1,2,3,4,5,6,7,8,9,10,11]}'
+expected = '{"results":[["cold",null],["cold",null],["cold",null],["cold",null],["cold",null],["cold",null],["cold",null],["cold",null],["cold",null],["cold",null],["cold",null],["hit",null],["hit",null],["hit",null],["hit",null],["hit",null],["hit",null],["hit",null],["hit",null],["hit",null],["hit",null],["hit",null],["cold",0]],"s":[[1,1],[2,1],[3,1],[4,1],[5,1],[6,1],[7,1],[8,1],[9,1],[10,1],[11,0]],"m":[],"g":[0]}'
+
+[[cases]]
+id = "bad-key"
+operation = "access"
+input = '{"c":3,"keys":[-1]}'
+error = "invalid-key"
+
+[[cases]]
+id = "bad-capacity"
+operation = "access"
+input = '{"c":0,"keys":[]}'
+error = "invalid-capacity"
+
+[[sources]]
+id = "yang"
+kind = "paper"
+title = "FIFO Queues are All You Need for Cache Eviction"
+year = 2023
+locator = "https://www.pdl.cmu.edu/PDL-FTP/Storage/FIFOqueues-SOSP23.pdf"
+note = "SOSP 2023, Section 4, Algorithm 1. Original design, admission rules, counters and implementation tradeoffs."
+
+[[sources]]
+id = "caffeine"
+kind = "article"
+title = "Caffeine — Efficiency"
+locator = "https://github.com/ben-manes/caffeine/wiki/Efficiency"
+note = "Background on Window TinyLFU, CLOCK and LRU. All synthetic comparisons in this entry use locally specified simulators."
+

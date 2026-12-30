@@ -1,4 +1,4 @@
-// Implements the AlgSpec 1.1 scalar rules, closed-record checks and reference tables over parsed TOML models.
+// Implements the AlgSpec 1.1 and 1.2 scalar rules, closed-record checks and reference tables over parsed TOML models.
 // Not responsible for section semantics, catalog policy, snapshots or file inventory.
 // Used by SpecFileValidator while validating one release file.
 const ID_PATTERN = /^[a-z][a-z0-9]*(-[a-z0-9]+)*$/;
@@ -20,6 +20,15 @@ export const relationKinds = [
   "variant-of",
   "component-of",
   "uses",
+];
+export const relationKinds12 = [
+  ...relationKinds,
+  "complements",
+  "derived-from",
+  "specialization-of",
+  "generalization-of",
+  "compared-with",
+  "inspired-by",
 ];
 export const performanceBases = ["measured", "published", "analytical", "judgment"];
 export const checkKinds = [

@@ -19,7 +19,7 @@ Unsure whether a defect comes from the TOML or the renderer? Open it in either r
 ## Rules that are not negotiable
 
 1. **Never change a published release file.** Stage new and updated TOML files under `contrib/`; editors move accepted files to `entries/<id>/`. Leave earlier release bytes identical, including comments and whitespace. The trusted byte inventory lives in the protected website repository; pull request checks compare the collection against it.
-2. **A release identifies itself.** The filename is `<id>-<version>.toml`; `spec.canonical_url` is `https://algspec.org/specs/<id>-<version>.toml`; `spec.format_url` is `https://algspec.org/formats/1.1/`. New IDs spell out the established algorithm name with lowercase words, hyphens and meaningful qualifiers, up to 64 characters; put common abbreviations in `classification.aliases` and update references before publication. Preserve published IDs, including legacy acronyms. A draft may omit `canonical_url` offline, but a catalog publication may not.
+2. **A release identifies itself.** The filename is `<id>-<version>.toml`; `spec.canonical_url` is `https://algspec.org/specs/<id>-<version>.toml`; new releases declare `format = "1.2"` and `spec.format_url = "https://algspec.org/formats/1.2/"`. Older 1.1 releases remain readable in place. New IDs spell out the established algorithm name with lowercase words, hyphens and meaningful qualifiers, up to 64 characters; put common abbreviations in `classification.aliases` and update references before publication. Preserve published IDs, including legacy acronyms. A draft may omit `canonical_url` offline, but a catalog publication may not.
 3. **The catalog is separate.** Editorial selection and notices live in `catalog/<id>.json`, never inside a release TOML. Ask an editor to change recommendation or add a notice.
 4. **License and provenance.** New contributions use `CC0-1.0` unless an editor approves another eligible license. Confirm you have the right to submit the material; keep citations and third-party provenance visible. Apply the same accountability to AI-assisted entries and state what you independently checked.
 5. **Evidence is explicit.** Do not invent reviews, benchmarks, sources, status or a reproduced label. `reviewed` needs a passing independent editorial review; `reproduced` needs two passing reproduction records from distinct implementations covering every check, at least one independent.
@@ -27,7 +27,7 @@ Unsure whether a defect comes from the TOML or the renderer? Open it in either r
 
 ## Adding a release
 
-1. Copy `templates/starter.toml` to `<id>-<version>.toml`. Use `templates/example.toml` and the [format 1.1 reference](https://algspec.org/formats/1.1/) for the complete sections. The starter is intentionally incomplete.
+1. Copy `templates/starter.toml` to `<id>-<version>.toml`. Use `templates/example.toml` and the [format 1.2 reference](https://algspec.org/formats/1.2/) for the complete sections. The starter is intentionally incomplete.
 2. Put the draft at `contrib/<id>-<version>.toml`. Keep the header identity equal to the filename. Do not add or edit files under `entries/` in a contribution pull request.
 3. The offline validator scans `entries/` only. To check a draft locally, temporarily place a copy at `entries/<id>/<id>-<version>.toml`, run the validator from the repository root (after `pnpm install --frozen-lockfile`), then remove the temporary copy before committing:
 

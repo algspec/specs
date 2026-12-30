@@ -17,6 +17,10 @@ function validate(collectionRoot, releases, findings, forPublication) {
     for (const id of distinctReleaseIds(releases)) {
       reportMissing(id, findings, forPublication);
     }
+    validateRelationTargets(releases, findings);
+    validateSupersessionCycles(releases, decisions, findings);
+    validateReplacementTargets(releases, decisions, findings);
+    validateCapabilityRegistrations(collectionRoot, releases, findings);
     return decisions;
   }
 
@@ -65,9 +69,96 @@ function validate(collectionRoot, releases, findings, forPublication) {
     if (!decisions.has(id)) reportMissing(id, findings, forPublication);
   }
   validateRelationTargets(releases, findings);
-  validateSupersessionCycles(releases, findings);
+  validateSupersessionCycles(releases, decisions, findings);
   validateReplacementTargets(releases, decisions, findings);
+  validateCapabilityRegistrations(collectionRoot, releases, findings);
   return decisions;
+}
+
+function validateCapabilityRegistrations(collectionRoot, releases, findings) {
+  const registryPath = join(collectionRoot, "taxonomy", "capabilities.json");
+  if (!existsSync(registryPath) || !statSync(registryPath).isFile()) return;
+  let registryRoot;
+  try {
+    registryRoot = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(readFileSync(registryPath)));
+  } catch (error) {
+    findings.error(
+      "capability-registry-json",
+      registryPath,
+      "",
+      error instanceof Error ? error.message : String(error),
+    );
+    return;
+  }
+  if (
+    !isJsonObject(registryRoot) ||
+    typeof registryRoot.version !== "string" ||
+    !Array.isArray(registryRoot.capabilities)
+  ) {
+    findings.error(
+      "capability-registry-shape",
+      registryPath,
+      "",
+      "Capability registry must contain version and capabilities.",
+    );
+    return;
+  }
+  const registry = new Map();
+  for (const item of registryRoot.capabilities) {
+    if (
+      !isJsonObject(item) ||
+      typeof item.key !== "string" ||
+      typeof item.definition !== "string" ||
+      !Array.isArray(item.tasks) ||
+      item.tasks.length === 0 ||
+      !item.tasks.every((task) => typeof task === "string")
+    ) {
+      findings.error(
+        "capability-registry-entry",
+        registryPath,
+        "capabilities",
+        "Capability registry entries require key, definition and nonempty tasks.",
+      );
+      continue;
+    }
+    if (registry.has(item.key)) {
+      findings.error(
+        "capability-registry-duplicate",
+        registryPath,
+        "capabilities",
+        `Duplicate capability key '${item.key}'.`,
+      );
+      continue;
+    }
+    registry.set(item.key, new Set(item.tasks));
+  }
+  for (const release of releases.values()) {
+    const capabilities = release.raw.capabilities;
+    if (!isJsonObject(capabilities)) continue;
+    const tasks =
+      isJsonObject(release.raw.classification) && Array.isArray(release.raw.classification.tasks)
+        ? release.raw.classification.tasks.filter((task) => typeof task === "string")
+        : [];
+    for (const key of Object.keys(capabilities)) {
+      const path = `capabilities/${key}`;
+      const registered = registry.get(key);
+      if (registered === undefined) {
+        findings.publication(
+          "unregistered-capability",
+          release.sourcePath,
+          path,
+          `Capability key '${key}' is not registered in taxonomy/capabilities.json.`,
+        );
+      } else if (!tasks.some((task) => registered.has(task))) {
+        findings.publication(
+          "inapplicable-capability",
+          release.sourcePath,
+          path,
+          `Capability key '${key}' has no applicable task match for this entry.`,
+        );
+      }
+    }
+  }
 }
 
 function distinctReleaseIds(releases) {
@@ -484,6 +575,14 @@ function validateRelationTargets(releases, findings) {
         typeof relation.entry === "string"
       ) {
         const entry = relation.entry;
+        if (entry === release.identity.id) {
+          findings.publication(
+            "self-relation",
+            release.sourcePath,
+            `relations/${index}/entry`,
+            "A catalog relation must target another method, not the source entry.",
+          );
+        }
         if (!ids.has(entry)) {
           findings.publication(
             "unresolved-relation-entry",
@@ -509,20 +608,60 @@ function validateRelationTargets(releases, findings) {
   }
 }
 
-function validateSupersessionCycles(releases, findings) {
-  const edges = new Map();
+function compareVersionNumbers(left, right) {
+  const a = String(left).split(".").map((part) => BigInt(part));
+  const b = String(right).split(".").map((part) => BigInt(part));
+  for (let index = 0; index < Math.max(a.length, b.length); index += 1) {
+    const av = a[index] ?? 0n;
+    const bv = b[index] ?? 0n;
+    if (av !== bv) return av < bv ? -1 : 1;
+  }
+  return 0;
+}
+
+function activeReleasesByMethod(releases, decisions) {
+  const byId = new Map();
   for (const release of releases.values()) {
     const id = release.identity.id;
+    if (!byId.has(id)) byId.set(id, []);
+    byId.get(id).push(release);
+  }
+  const selected = new Map();
+  for (const [id, list] of byId) {
+    const decision = decisions.get(id);
+    const preferred =
+      decision?.recommendedVersion ?? decision?.previewVersion ?? null;
+    const chosen =
+      (preferred === null
+        ? null
+        : list.find((release) => release.identity.version === preferred)) ??
+      [...list].sort((left, right) =>
+        compareVersionNumbers(right.identity.version, left.identity.version),
+      )[0];
+    selected.set(id, chosen);
+  }
+  return selected;
+}
+
+function validateSupersessionCycles(releases, decisions, findings) {
+  const edges = new Map();
+  const addEdge = (older, newer) => {
+    if (!edges.has(older)) edges.set(older, new Set());
+    edges.get(older).add(newer);
+    if (!edges.has(newer)) edges.set(newer, new Set());
+  };
+  for (const [id, release] of activeReleasesByMethod(releases, decisions)) {
     if (!edges.has(id)) edges.set(id, new Set());
     const relations = release.raw.relations;
     if (!Array.isArray(relations)) continue;
     for (const relation of relations) {
-      if (
-        isJsonObject(relation) &&
-        relation.kind === "superseded-by" &&
-        typeof relation.entry === "string"
-      ) {
-        edges.get(id).add(relation.entry);
+      if (!isJsonObject(relation) || typeof relation.entry !== "string") continue;
+      if (relation.kind === "superseded-by") {
+        // The declaring method is older and points toward its replacement.
+        addEdge(id, relation.entry);
+      } else if (relation.kind === "supersedes") {
+        // The declaring method is newer and orients the edge from the older target.
+        addEdge(relation.entry, id);
       }
     }
   }
