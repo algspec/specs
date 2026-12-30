@@ -1,0 +1,342 @@
+[spec]
+format = "1.1"
+format_url = "https://algspec.org/formats/1.1/"
+id = "jump-consistent-hash"
+version = "1.0.0"
+canonical_url = "https://algspec.org/specs/jump-consistent-hash-1.0.0.toml"
+title = "Jump Consistent Hash"
+summary = "Map a 64-bit key to one of n consecutively numbered buckets without a ring or lookup table. When a bucket is appended, only keys that move to the new bucket change assignment. Expected work grows logarithmically and auxiliary storage stays constant."
+status = "draft"
+language = "en"
+updated = "2026-12-30"
+authors = ["AlgSpec contributors"]
+license = "CC0-1.0"
+origin = "Based on Lamping and Veach, A Fast, Minimal Memory, Consistent Hash Algorithm, Figure 1. This profile fixes the floating-point evaluation order of the reference expression, defines invalid-input behavior and adds reproducible portability and distribution checks."
+
+[classification]
+kind = "algorithm"
+domains = ["distributed-systems", "databases", "data-partitioning"]
+tasks = ["consistent-hashing", "shard-selection", "load-distribution"]
+techniques = ["pseudorandom-sequence", "inverse-transform-sampling", "implicit-partitioning"]
+inputs = ["unsigned-integer", "bucket-count"]
+access = ["random-access"]
+execution = ["serial"]
+properties = ["deterministic", "exact", "online"]
+aliases = ["Jump Hash", "JCH"]
+tags = ["sharding", "minimal-remapping", "stateless", "consistent-hash"]
+resources = ["memory", "latency", "cpu"]
+maturity = "established"
+
+[assessment]
+applications = [
+  "Select an equal-capacity storage shard when new shards receive consecutive IDs and existing IDs retain their meanings.",
+  "Partition immutable records among numbered workers when the worker count changes and moving existing work is costly.",
+  "Choose stable logical partitions independently in many clients that share a key encoding, algorithm version and bucket count."
+]
+avoid = [
+  "Direct routing to a changing set of named hosts where any host must be removable without renumbering survivors.",
+  "Unequal bucket capacities, replica selection or placement constraints that require more than one equal-weight destination.",
+  "Workloads dominated by a few hot keys. Rebalancing key counts cannot divide the load of a single key."
+]
+strengths = [
+  "No per-bucket metadata, ring construction or shared generator state is required for the numerical assignment.",
+  "Appending a bucket cannot move a key between two preexisting buckets. Removing the final bucket preserves every key outside it.",
+  "Clients compute identical results locally when they agree on the complete input and arithmetic profile."
+]
+drawbacks = [
+  "Only a consecutive suffix can be removed directly. Stable physical identities require separate placement management.",
+  "A serial dependency between jumps limits instruction-level parallelism within one lookup.",
+  "The floating-point evaluation order affects rare assignments. Deploying an ostensibly equivalent formula can split routing decisions."
+]
+implementation = "moderate"
+difficulty_reason = "The loop is short, but signed overflow, arithmetic shifts, conversion of large unsigned keys and floating-point reassociation can silently break interoperability."
+failure_modes = [
+  "Changing the bucket count on only some clients routes the same key to different owners during migration.",
+  "Removing an interior array element and compacting the host list changes the meaning of surviving bucket IDs.",
+  "Passing a 64-bit integer through a binary64-only serialization path can merge distinct keys before assignment.",
+  "Using a process-specific string hash makes persistent assignments change across launches."
+]
+supersession = "unknown"
+selection_advice = "Choose Jump Consistent Hash for equal-weight numbered partitions with append and suffix removal. Choose rendezvous hashing or a managed ring when clients must select directly among arbitrary stable names."
+portability = "Requires a reproducible low-64-bit multiply-add, logical right shift, a wide integer jump index and IEEE 754 binary64 division and multiplication in the stated order."
+
+[[relations]]
+kind = "alternative"
+target = "Modulo partitioning"
+reason = "Modulo uses constant arithmetic work. For uniformly distributed residues over a full period n*(n+1), changing the divisor from n to n+1 moves n/(n+1) of keys. Jump hashing moves an expected 1/(n+1)."
+sources = ["jump-paper"]
+
+[[relations]]
+kind = "alternative"
+target = "Consistent hashing with a virtual-node ring"
+reason = "A ring maintains an ordered set of positions and owners. It can accommodate arbitrary node identities and virtual-node weights. Jump hashing eliminates that placement index for equal-weight consecutive buckets."
+sources = ["jump-paper"]
+
+[[relations]]
+kind = "alternative"
+target = "Rendezvous hashing"
+reason = "Highest-random-weight selection scores each eligible stable identifier and directly handles arbitrary membership changes. Its straightforward implementation examines every candidate. Jump hashing exploits the consecutive-ID constraint to skip most candidates."
+sources = ["jump-paper"]
+
+[contract]
+inputs = """
+The key k is an unsigned integer in [0,18446744073709551615]. The bucket count n is an integer in [1,2147483647]. Valid logical bucket IDs are exactly 0 through n-1. The function accepts a numeric key directly. Converting application data into that key is outside the function.
+"""
+outputs = "Return one integer bucket ID in [0,n). The result is the exact output of the binary64 algorithm specified here. Distribution and movement fractions are statistical predictions over keys."
+preconditions = [
+  "Participants that must agree use the same numeric key, bucket count and evaluation rules.",
+  "To preserve placement across resizing, the shared prefix of logical IDs must retain its meaning. The caller coordinates membership versions and data migration."
+]
+postconditions = [
+  "Inputs remain unchanged. Repeated calls with identical inputs return the same ID without reading a clock, random source or mutable table.",
+  "For a fixed key and valid counts a < b, the result at b either equals the result at a or lies in [a,b). Equivalently, shrinking from b to a changes exactly the keys previously assigned to [a,b).",
+  "The function chooses a logical bucket only. It does not migrate data, select replicas or establish which membership version is active."
+]
+errors = [
+  "Reject a noninteger or out-of-range key as invalid-key. Validate the key before the count.",
+  "Reject a noninteger count or a count outside 1 through 2147483647 as invalid-bucket-count. Never return a negative sentinel as a bucket.",
+  "Do not silently substitute a different numerical mapping when binary64 semantics cannot be provided. Use an equivalent emulation or report unsupported-arithmetic."
+]
+edge_cases = [
+  "One bucket always yields 0. Empty bucket sets are invalid.",
+  "Both key 0 and the all-ones word are valid. Key 0 stays on bucket 0 for every permitted count because its first jump reaches 2^31.",
+  "The upper count limit applies to n. An intermediate jump can exceed the signed 32-bit range and must be retained until after the loop test.",
+  "Appending more than one bucket can skip multiple intermediate owners. Only the final requested assignment is returned."
+]
+freedom = [
+  "Use native unsigned operations, explicit wrapping instructions or wider integer arithmetic followed by masking.",
+  "Independent keys can be evaluated in batches. Preserve each key's sequence and floating-point rounding points.",
+  "Clients may choose their own stable input encoding and preprocessing hash. Version that choice independently and use it consistently across participants."
+]
+
+[method]
+state = """
+Stateless between calls. Use local unsigned 64-bit state s, integer candidate j and last accepted candidate b. Signed 64-bit integers suffice for b and j. Constants are multiplier A = 2862933555777941757, increment 1 and Q = 2147483648 = 2^31. The generator is seeded solely by the key. The bucket count affects only the stopping test.
+"""
+steps = """
+1. Validate k and n. Set s = k, b = -1 and j = 0.
+2. While j < n, execute the following in order.
+   a. Set b = j.
+   b. Set s = (A*s + 1) mod 2^64. Keep the low 64 bits. This is the only intentional wraparound.
+   c. Set d = (s logical-right-shift 33) + 1 in a type that can represent Q. Thus 1 <= d <= Q.
+   d. Compute factor = round64(binary64(Q) / binary64(d)). Then compute product = round64(binary64(b+1) * factor). Each round64 uses IEEE 754 round-to-nearest, ties-to-even.
+   e. Set j = trunc_toward_zero(product) in a signed 64-bit integer. The product is positive, so this equals floor of the rounded product.
+3. Return b after j >= n. Narrow the returned b only now.
+
+Interpretation. Candidate j is a zero-based destination ID. The key next switches to that ID when the bucket count first reaches j+1. A candidate exactly equal to n is outside the current set. The jumps skip every intervening count for which the key would keep b.
+"""
+correctness = """
+Termination and range. Each iteration starts at 0 <= j < n and saves that value in b. Since d <= Q, factor >= 1. The integer b+1 is exactly representable, so the rounded product is at least b+1. The next j strictly increases. It is bounded above by (2^31-1)*2^31 < 2^62, safely within signed 64 bits. Every valid call executes at least once and returns the last candidate below n.
+
+Consistency. A key determines the same increasing candidate sequence for every n. Raising n extends the visible prefix of that sequence without changing earlier candidates. Therefore a one-bucket expansion either leaves the old result intact or selects the new ID n. Reducing the count reverses this rule. These statements hold for every key, without a randomness assumption.
+
+Jump derivation. In the ideal model the key changes to bucket i when growing from i to i+1 buckets with independent probability 1/(i+1). After accepting bucket b, the probability that the next jump J is at least t, for integer t >= b+1, is the product of i/(i+1) from i = b+1 through t-1. This telescopes to (b+1)/t. Taking J = floor((b+1)/U) for a fresh continuous uniform U in (0,1] has exactly that tail probability. The implementation approximates U with d/Q and evaluates the reciprocal using the specified binary64 operations.
+
+Balance. The sole bucket initially has probability 1. If each of n buckets has probability 1/n, after growth each old bucket retains (1/n)*(n/(n+1)) = 1/(n+1), and the new bucket receives 1/(n+1). This proves ideal uniformity by induction. Any balanced policy has to move at least the new bucket's share. Moving only its incoming keys meets that minimum. The finite generator, discrete d and rounding do not imply exact uniformity for every key population.
+"""
+pitfalls = [
+  "Use the updated state for d. A signed right shift on a negative representation of s propagates the sign bit and changes the denominator.",
+  "Do not replace the two floating operations with integer division of (b+1)*Q by d, or multiply before dividing. Even an exact rational quotient can disagree after truncation.",
+  "Do not convert the full 64-bit key to binary64. Only Q, d and b+1 need conversion, and all three fit exactly.",
+  "Do not include n in the seed or reseed between jumps. Doing so destroys the shared sequence across bucket counts.",
+  "A deterministic placement rule gives no ordering between writers using different bucket counts. Coordinate the switch to new owners and handle in-flight operations separately."
+]
+optimizations = [
+  "Return 0 immediately for n = 1 after validation. This skips the reference loop's single iteration.",
+  "Interleave independent keys to expose independent division operations. Vector lanes must preserve the stated division precision and handle different stopping points.",
+  "Keep validation outside a hot internal loop when the public boundary has already established the exact input ranges."
+]
+implementation_notes = [
+  "C and C++ can use uint64_t for s and unsigned 64-bit constants, with int64_t for j. Avoid signed multiplication overflow and fast-math reassociation. Ensure the quotient is rounded to binary64 before multiplication.",
+  "In C# use ulong state and an unchecked multiply-add, long jump indices and double arithmetic. In Java use wrapping long arithmetic and >>> for the logical shift. In Rust use u64 wrapping_mul and wrapping_add.",
+  "In Python mask the updated state with (1 << 64) - 1. In JavaScript keep state in BigInt with BigInt.asUintN(64, ...). Convert the small denominator and b+1 to Number for division and multiplication. An out-of-range product already terminates the search and need not be narrowed to a 32-bit integer.",
+  "For a portable key interchange use exactly sixteen hexadecimal digits, most significant digit first, or exactly eight bytes in an agreed byte order. These encodings describe the same unsigned integer.",
+  "For arbitrary removal, consider owners [A,B,C,D]. Shrinking to three buckets directly removes ID 3. If B fails, compacting to [A,C,D] changes the owners of IDs 1 and 2. Instead retain logical IDs and remap ID 1 through a shared placement directory, or coordinate a replacement and suffix removal. Either strategy adds external state or coordination. The one-bucket movement guarantee describes logical IDs only."
+]
+example = """
+For k = 42 the candidate IDs begin 0, 1, 2, 22, 33, 40, 43, 571. With 22 buckets, ID 22 is out of range and the result is 2. With 23 buckets it becomes 22. Counts 23 through 33 retain ID 22. With 100 buckets the answer is 43.
+
+For k = 0x82d074a1a1c0b451 the first jump is 48. The next denominator is 200704. In exact arithmetic 49*2147483648/200704 equals 524288. The specified division followed by multiplication yields 524287.99999999994, so the next candidate is 524287. At n = 524288 this profile returns 524287. Exact integer division would instead stop and return 48.
+"""
+
+[[invariants]]
+id = "range"
+statement = "After assigning b = j inside the loop, 0 <= b < n. At the end of that iteration b < j < 2^62."
+when = "At the indicated points of each executed iteration."
+
+[[invariants]]
+id = "state"
+statement = "After t updates s is exactly the t-fold application of the specified modulo-2^64 transition to k. Its value is independent of n."
+when = "Immediately after every generator update."
+
+[[invariants]]
+id = "prefix"
+statement = "The accepted candidates are precisely the prefix below n of a key-specific strictly increasing sequence. The returned ID is its last member."
+when = "At loop termination."
+
+[[operations]]
+id = "assign"
+behavior = "Validate a 64-bit key and positive bucket count, then return the last candidate ID below the count using steps 1–3."
+invariants = ["range", "state", "prefix"]
+
+[complexity]
+symbols = ["n = number of buckets", "H_n = sum of 1/i for i from 1 through n"]
+model = "Count fixed-width word operations and binary64 operations at constant cost. Average-case analysis uses the ideal independent jump model in method.correctness. Exclude preprocessing arbitrary application keys, membership lookup and moving records."
+space = "Theta(1) auxiliary words per call. No persistent state or bucket-dependent storage is required for numerical assignment."
+reason = "Each iteration accepts a distinct ID below n, so at most n iterations occur. ID 0 is always visited. In the ideal model each later ID i is visited with probability 1/(i+1). Summing these probabilities gives H_n expected iterations, approximately ln(n) + 0.57721 for large n."
+
+[[costs]]
+operation = "assign"
+worst = "O(n) deterministic upper bound from strict progress"
+best = "Theta(1)"
+expected = "Theta(log(n+1)) in the ideal model, with H_n loop iterations for the unoptimized algorithm."
+typical = "A uniformly distributed key population usually visits only a few candidate IDs. At 1024 buckets the ideal mean is about 7.51 iterations. A repeated key always follows its own fixed path."
+auxiliary = "Theta(1) words."
+io = "No ring probes or external reads after obtaining the key and bucket count."
+
+[[performance]]
+id = "shard-growth"
+operation = "assign"
+basis = "analytical"
+workload = "Expand 64 equal logical buckets to 65 for 6500000 independently distributed, equally weighted keys. Existing IDs retain their owners."
+environment = "Single-threaded local assignment over precomputed 64-bit keys. No storage operations are included."
+expectation = "The ideal expected load changes from about 101563 keys per bucket to 100000. About 100000 keys move, all to ID 64. Each old bucket contributes about 1563 keys on average."
+bottlenecks = ["Scanning all keys to identify movers", "Dependency between successive arithmetic operations"]
+sensitivity = "Unequal record sizes or hot keys can make bytes or traffic moved diverge sharply from the fraction of distinct keys moved."
+comparison = "Under uniform residues modulo 64*65, changing plain modulo from 64 to 65 moves an expected 6400000 keys out of 6500000."
+evidence = "The ideal moved fraction is 1/65 for Jump and 64/65 for modulo. The expected contribution per old bucket is 100000/64."
+limitations = "Expected key counts only. Actual placement and migration costs depend on the key population, storage and replication."
+
+[[performance]]
+id = "large-directory"
+operation = "assign"
+basis = "analytical"
+workload = "Repeated independent lookups among 1000000 consecutive IDs, with precomputed uniformly distributed input words."
+environment = "One CPU core, native fixed-width arithmetic, IEEE binary64, no allocation in the loop."
+expectation = "The ideal mean is about 14.39 iterations per lookup. Each reference iteration performs one state multiply-add, one floating division and one floating multiplication. The local working set remains a few words."
+bottlenecks = ["Floating division latency", "Loop-carried jump dependency", "Variable loop exit"]
+sensitivity = "Increasing the bucket count tenfold adds about ln(10) = 2.30 expected iterations for large counts. Independent batched keys can improve throughput."
+comparison = "Straightforward rendezvous hashing computes one score per candidate, here one million. A sorted virtual-node ring instead searches stored positions and can incur cache misses."
+evidence = "H_1000000 is approximately 14.39273. The reference loop stores no member-specific metadata."
+limitations = "Operation counts do not predict nanoseconds. Compiler settings, CPU division throughput and any external key hash affect elapsed time."
+
+[[checks]]
+id = "vectors"
+operations = ["assign"]
+kind = "example"
+invariants = ["range", "state", "prefix"]
+procedure = "Decode key as exactly 16 hexadecimal digits representing an unsigned 64-bit integer, most significant digit first. Call assign(key,n). For the rounding fixture also inspect the second candidate."
+acceptance = "Return the exact integer or error for every case. The rounding fixture's second generated jump must be 524287."
+cases = ["zero", "single", "before-jump", "after-jump", "multiple-jumps", "top-bit", "all-ones", "largest-count", "rounding", "empty", "too-many"]
+
+[[cases]]
+id = "zero"
+operation = "assign"
+input = '{"key":"0000000000000000","n":2147483647}'
+expected = '0'
+note = "The first jump is 2147483648, outside signed 32-bit range."
+
+[[cases]]
+id = "single"
+operation = "assign"
+input = '{"key":"ffffffffffffffff","n":1}'
+expected = '0'
+
+[[cases]]
+id = "before-jump"
+operation = "assign"
+input = '{"key":"000000000000002a","n":22}'
+expected = '2'
+
+[[cases]]
+id = "after-jump"
+operation = "assign"
+input = '{"key":"000000000000002a","n":23}'
+expected = '22'
+
+[[cases]]
+id = "multiple-jumps"
+operation = "assign"
+input = '{"key":"000000000000002a","n":100}'
+expected = '43'
+
+[[cases]]
+id = "top-bit"
+operation = "assign"
+input = '{"key":"8000000000000000","n":1024}'
+expected = '453'
+
+[[cases]]
+id = "all-ones"
+operation = "assign"
+input = '{"key":"ffffffffffffffff","n":100}'
+expected = '92'
+
+[[cases]]
+id = "largest-count"
+operation = "assign"
+input = '{"key":"0000000000000001","n":2147483647}'
+expected = '262355607'
+
+[[cases]]
+id = "rounding"
+operation = "assign"
+input = '{"key":"82d074a1a1c0b451","n":524288}'
+expected = '524287'
+note = "Distinguishes the reference two-step binary64 expression from integer quotient and multiply-first variants."
+
+[[cases]]
+id = "empty"
+operation = "assign"
+input = '{"key":"000000000000002a","n":0}'
+error = "invalid-bucket-count"
+
+[[cases]]
+id = "too-many"
+operation = "assign"
+input = '{"key":"000000000000002a","n":2147483648}'
+error = "invalid-bucket-count"
+
+[[checks]]
+id = "resize"
+operations = ["assign"]
+kind = "property"
+invariants = ["range", "prefix"]
+procedure = "For keys 0 through 1023 and their 64-bit complements, evaluate every n from 1 through 257. Check adjacent expansions and their reverse contractions. Repeat the same calls in descending order."
+acceptance = "Every answer is in range and independent of call order. For growth from n to n+1 the new result equals either the old result or n. For shrinkage every key outside the removed final bucket stays in place."
+
+[[checks]]
+id = "distribution"
+operations = ["assign"]
+kind = "statistical"
+invariants = ["range", "prefix"]
+procedure = """
+For i = 0 through 262143 encode i as exactly eight unsigned big-endian bytes. Take the first eight bytes of SHA-256 of that encoding as an unsigned big-endian key. This generates a reproducible test population only. The assignment algorithm does not hash its input this way.
+
+For each n below, count keys per bucket and total iterations of the reference loop at n. Count keys that move when growing to n+1. Equivalently count searches whose first rejected candidate equals n. Compute Pearson's statistic sum((count - 262144/n)^2 / (262144/n)) over all n buckets. The following values come from direct evaluation of the specified arithmetic.
+
+n      min load   max load   moved   total iterations   mean iterations   Pearson
+8         32518      32915   29118             712041           2.71622      5.45673
+64         3951       4234    4173            1242387           4.73933     72.42920
+256         948       1122     993            1604630           6.12118    264.08984
+
+For comparison the ideal expected moved counts are 29127.11, 4032.98 and 1020.02. The ideal mean iterations are 2.71786, 4.74389 and 6.12434 respectively.
+"""
+acceptance = "Reproduce all integer columns exactly with the reference loop and the two rounded statistic columns within 0.00001. Every moved key must land on the appended bucket. As a distribution regression screen require the moved count to differ from N*p by at most 5*sqrt(N*p*(1-p)), where N = 262144 and p = 1/(n+1). This fixed population cannot establish universal balance."
+
+[[checks]]
+id = "portability"
+operations = ["assign"]
+kind = "differential"
+invariants = ["range", "state", "prefix"]
+procedure = "Compare each target implementation with an oracle using arbitrary-width integers masked to 64 bits after each transition and separately rounded binary64 division and multiplication. Use all valid fixtures plus keys 0 through 4095 at counts 2, 17, 1024, 65537 and 2147483647. Compare intermediate states as unsigned hex words."
+acceptance = "All assignments agree exactly. In a diagnostic run without early-return shortcuts all intermediate states, denominators and candidate IDs agree."
+
+[[sources]]
+id = "jump-paper"
+kind = "paper"
+title = "A Fast, Minimal Memory, Consistent Hash Algorithm"
+authors = ["John Lamping", "Eric Veach"]
+year = 2014
+locator = "https://arxiv.org/abs/1406.2294"
+note = "Figure 1 specifies the generator and floating-point jump expression. The derivation motivates the jump probabilities, expected running time and limitation to sequential bucket IDs. The fixed test population and rounding discriminator are specific to this entry."

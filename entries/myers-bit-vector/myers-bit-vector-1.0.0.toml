@@ -1,0 +1,413 @@
+[spec]
+format = "1.1"
+format_url = "https://algspec.org/formats/1.1/"
+id = "myers-bit-vector"
+version = "1.0.0"
+canonical_url = "https://algspec.org/specs/myers-bit-vector-1.0.0.toml"
+title = "Myers Bit-Vector Algorithm"
+summary = "Compute exact unit-cost Levenshtein distance or locate approximate substring matches by packing adjacent dynamic programming differences into bits. Each 64-bit update advances up to 64 pattern positions for one text symbol."
+status = "draft"
+language = "en"
+updated = "2026-12-30"
+authors = ["AlgSpec contributors"]
+license = "CC0-1.0"
+origin = "Based on Gene Myers's 1999 bit-vector formulation of approximate matching. This entry specifies unsigned 64-bit words, a carry-propagating multiword extension, Unicode scalar equality and separate global and free-prefix boundaries."
+
+[classification]
+kind = "algorithm"
+domains = ["text-processing", "information-retrieval"]
+tasks = ["edit-distance", "approximate-string-matching", "substring-search"]
+techniques = ["bit-parallelism", "dynamic-programming", "bit-vectors"]
+inputs = ["strings", "symbol-sequences"]
+access = ["sequential", "streaming"]
+execution = ["serial"]
+properties = ["deterministic", "exact", "online"]
+aliases = ["Myers bit-parallel Levenshtein algorithm", "Myers approximate string matching"]
+tags = ["levenshtein-distance", "fuzzy-search", "word-parallelism"]
+resources = ["cpu", "memory", "latency"]
+maturity = "established"
+
+[assessment]
+applications = [
+  "Score many candidate words against one short spelling query by reusing its equality masks.",
+  "Locate approximate occurrences of a short phrase in a long text stream, including overlapping matches.",
+  "Compare longer identifiers using a small number of machine words per dynamic programming column."
+]
+avoid = [
+  "Weighted edits, adjacent transpositions or affine gap costs require a different recurrence.",
+  "Applications requiring an edit script or every matching start and end need additional recovery work.",
+  "For very long patterns and a tight known distance limit, compare a threshold-banded algorithm before scanning every pattern block."
+]
+strengths = [
+  "Computes the exact unit-cost result using word operations with no approximation or randomization.",
+  "The same masks and update equations support two boundary conditions. A pattern up to 64 symbols needs only two persistent difference words and a score after preprocessing.",
+  "Text can arrive in chunks without retaining earlier text for endpoint reporting."
+]
+drawbacks = [
+  "A multiword update carries information across blocks, so blocks cannot be treated as independent short searches.",
+  "Equality masks can dominate storage when the pattern contains many distinct symbols.",
+  "The baseline visits every block even at threshold zero. Reporting dense matches can cost more than scoring."
+]
+implementation = "hard"
+difficulty_reason = "The two difference directions, pre-shift score update, three independent carries and partial final word must agree with the scalar recurrence. Boundary errors can leave simple examples correct while corrupting later columns."
+failure_modes = [
+  "Injecting a one into substring mode charges for skipped text and misses interior occurrences.",
+  "Testing the score bit after shifting reports a neighboring pattern position.",
+  "Clearing a carry at every word boundary makes a long pattern behave like disconnected fragments.",
+  "Counting encoded bytes in one implementation and Unicode scalar values in another changes distances and offsets."
+]
+supersession = "unknown"
+selection_advice = "Use this method for exact unit costs and repeated comparisons, particularly when the pattern fits in one or a few words. Measure mask construction separately if most patterns are used only once."
+portability = "Use unsigned logical shifts and explicit wrapping addition. The profile does not depend on machine byte order or SIMD instructions."
+
+[[relations]]
+kind = "alternative"
+target = "Wagner–Fischer dynamic programming"
+reason = "Scalar dynamic programming computes each cell explicitly and is a straightforward reference oracle. Myers packs differences between those same cells into word vectors."
+sources = ["myers"]
+
+[[relations]]
+kind = "alternative"
+target = "Banded Levenshtein dynamic programming"
+reason = "A narrow diagonal band can save work for a bounded global-distance decision. For arbitrary substring starts a single band around the main diagonal can miss valid matches."
+
+[[relations]]
+kind = "alternative"
+target = "Shift-And exact string matching"
+reason = "For threshold zero a specialized exact matcher needs fewer state transitions. Myers additionally admits insertions, deletions and substitutions."
+
+[contract]
+inputs = """
+A pattern P of m Unicode scalar values and a text T of n Unicode scalar values. Substring search also accepts a nonnegative integer edit threshold k. Use exact scalar equality, preserving case, normalization form, punctuation and embedded zero. Insertion, deletion and substitution each cost one. Equal symbols cost zero. No transposition operation is available.
+"""
+outputs = """
+Global distance returns the minimum edit cost from P to all of T. Find-matches emits [j,score] in increasing order of exclusive text endpoint j, for each j in 0..n whose score is at most k. Here score = min over 0 <= a <= j of distance(P,T[a:j]). Report only the minimum score once per endpoint, including overlaps. The result does not specify a start or an edit script.
+"""
+preconditions = [
+  "Use the same scalar encoding policy and comparison semantics for pattern and text. If input is chunked, preserve decoder state across chunks.",
+  "Use stable pattern data for the lifetime of its precomputed masks and independent mutable state for each scan."
+]
+postconditions = [
+  "Both operations preserve the input. Arbitrary text chunk boundaries produce the same result as a contiguous scan.",
+  "The global result lies in [abs(m-n),max(m,n)]. Substring scores lie in [0,m]. Every eligible endpoint is emitted exactly once."
+]
+errors = [
+  "Reject a negative or nonintegral threshold as invalid-threshold. Reject malformed input encoding, including an unpaired surrogate, as invalid-encoding.",
+  "Use checked lengths, block counts and allocation sizes. Report size-overflow or allocation-failure before publishing an unusable pattern. Report index-overflow before consuming a symbol whose endpoint cannot be represented.",
+  "If a streaming scan fails after emitting results, retain only the already reported prefix and signal failure explicitly. Do not present it as a complete scan."
+]
+edge_cases = [
+  "With m = 0 the global result is n. Every substring endpoint from 0 through n scores zero, including the initial boundary. Allocate no vector and never form a bit at position -1.",
+  "With n = 0 the global result is m. Substring search reports [0,m] only if m <= k.",
+  "Empty substrings are allowed. For k >= m all n+1 endpoints qualify. The reported minimum can still be smaller than m.",
+  "At k = 0 and m > 0 report exact occurrence ends, including overlapping occurrences.",
+  "A supplementary Unicode character is one scalar. A user-perceived grapheme can contain several scalars. No implicit normalization or case folding occurs."
+]
+freedom = [
+  "Use a direct table, dictionary or sparse block map for equality masks. Missing symbols must supply all-zero words.",
+  "Reuse a compiled pattern across calls. Use callbacks, an iterator or a materialized sequence for match reporting.",
+  "Choose wider score and position types if needed. Preserve the specified logical word operations and endpoint convention."
+]
+
+[[parameters]]
+id = "threshold"
+type = "integer"
+min = 0
+meaning = "k, the inclusive maximum allowed edit cost for find-matches. Global distance has no threshold."
+guidance = "The full-width scan uses k only to filter results. Reducing it does not reduce the number of block updates in this profile."
+
+[method]
+state = """
+Let D[i,j] denote the cost for the first i pattern symbols at text boundary j. In both modes D[i,0] = i. For global distance D[0,j] = j. For substring matching D[0,j] = 0 because the preceding text can be skipped at no cost. For i,j > 0 use
+
+D[i,j] = min(D[i-1,j]+1, D[i,j-1]+1, D[i-1,j-1]+[P[i-1] != T[j-1]]).
+
+The bracket is 1 when the predicate holds and 0 otherwise. Adjacent cells differ by at most one. In column j, bit i-1 of Pv marks D[i,j]-D[i-1,j] = +1, and the same bit of Mv marks -1. Two clear bits mean zero. Store the bottom score D[m,j] separately. Before shifting, Ph and Mh encode the horizontal difference D[i,j]-D[i,j-1] with the same sign convention.
+
+Logical bit 0 represents P[0]. For m > 0 set B = 1 + floor((m-1)/64). Store words in increasing order of pattern positions. Bit t in word h represents P[64*h+t]. Set ALL = 18446744073709551615. Set last = (m-1) mod 64, HIGH = 1 << last, and LAST = ALL >> (63-last). All bit constants are unsigned 64-bit. Use mask U = LAST in the final word and ALL elsewhere.
+"""
+steps = """
+1. Handle m = 0 by the contract. Otherwise build Peq. For each distinct pattern scalar allocate B zero words. For pattern position a set bit (a mod 64) in Peq[P[a]][floor(a/64)]. Repeated symbols accumulate bits by OR. An absent text scalar selects a zero vector. For example, pattern aba has Peq[a] = 5 and Peq[b] = 2.
+
+2. Initialize score = m, j = 0, every Pv word to its active mask U and every Mv word to zero. For global distance set boundary = 1. For substring matching set boundary = 0 and report [0,m] if m <= k. Both modes start with the same vertical differences. Their top-row horizontal differences are different.
+
+3. Single-word profile for 1 <= m <= 64. For each next text scalar c read Eq = Peq[c][0] and the old Pv and Mv. Here U = LAST. The operators &, |, ^ and ~ mean bitwise AND, OR, XOR and complement. Shifts discard bits above bit 63. Apply these assignments in order.
+
+    Xv = Eq | Mv
+    S  = ((Eq & Pv) + Pv) mod 2^64
+    Xh = ((S ^ Pv) | Eq) & U
+    Ph = (Mv | ~(Xh | Pv)) & U
+    Mh = Pv & Xh
+    if (Ph & HIGH) != 0: score = score + 1
+    if (Mh & HIGH) != 0: score = score - 1
+    Ph = ((Ph << 1) | boundary) & U
+    Mh = (Mh << 1) & U
+    Pv = (Mh | ~(Xv | Ph)) & U
+    Mv = Ph & Xv
+
+4. Multiword profile. Interpret step 3 as operations on one m-bit vector. The following loop implements it with 64-bit limbs. For EACH text symbol reset addCarry = 0, plusCarry = boundary and minusCarry = 0. Visit h from 0 through B-1. Read U for this word, Eq = Peq[c][h], V = Pv[h], M = Mv[h]. Retain the old words until all dependent expressions have been computed.
+
+    Xv = Eq | M
+    A = Eq & V
+    s0 = (A + V) mod 2^64
+    c0 = 1 if s0 < V else 0
+    S = (s0 + addCarry) mod 2^64
+    c1 = 1 if S < s0 else 0
+    addCarry = c0 | c1
+    Xh = ((S ^ V) | Eq) & U
+    P0 = (M | ~(Xh | V)) & U
+    M0 = V & Xh
+    if h == B-1:
+        if (P0 & HIGH) != 0: score = score + 1
+        if (M0 & HIGH) != 0: score = score - 1
+    Ph = ((P0 << 1) | plusCarry) & U
+    Mh = ((M0 << 1) | minusCarry) & U
+    plusCarry = P0 >> 63
+    minusCarry = M0 >> 63
+    Pv[h] = (Mh | ~(Xv | Ph)) & U
+    Mv[h] = Ph & Xv
+
+Use unsigned comparisons in c0 and c1. Discard the carries leaving the final word. This loop also works with B = 1. There is only one score update per column.
+
+5. After completing the entire column increment j once. In substring mode emit [j,score] if score <= k. Continue with the next scalar without resetting the vectors after a hit. In global mode return score only after consuming all text. At a chunk boundary retain Pv, Mv, score, j and any incomplete decoder state. Do not report endpoint zero again.
+"""
+correctness = """
+A single insertion or deletion converts adjacent prefixes into each other, bounding each difference by one. Initialization therefore sets every vertical difference to +1. For a cell let v be its old vertical difference, h the new horizontal difference one row above, and e its equality bit. Relative to the old diagonal cell the recurrence selects z = min(h+1, v+1, 1-e). The outgoing horizontal difference is z-v and the outgoing vertical difference is z-h.
+
+In the addition (Eq & Pv) + Pv, the carry leaving a bit is set exactly when that old Pv bit is set and either Eq or the incoming carry is set. XOR with Pv followed by OR with Eq makes Xh the equality bit or incoming carry. Thus Mh = Pv & Xh is precisely the outgoing carry. Starting with carry zero, the incoming carry signifies h = -1. The two possible top boundaries are 0 and +1, so neither requires an incoming negative carry.
+
+Substituting v,h in {-1,0,1} and e in {0,1} into z shows that Ph and Mh mark z-v positive and negative respectively. Shifting those masks aligns the preceding row's h with the next cell. Xv marks equality or v = -1, so the final Pv and Mv mark z-h positive and negative. The unshifted last active bit therefore changes the previous bottom score by exactly its horizontal difference. The three separate carries make the limb computation identical to a single long vector.
+
+With a zero top row, every text boundary is a free starting point. Minimizing the recurrence at column j selects the least cost over all substrings ending there. A top row of j charges every leading symbol and gives global distance. Each column advances one scalar, so a finite scan terminates.
+"""
+pitfalls = [
+  "Do not form (1 << 64) in a 64-bit type. The right-shift formula for LAST handles a fully occupied final word.",
+  "Use wrapping arithmetic for vector addition only. Never wrap the scalar score, endpoint or allocation size.",
+  "Only the first word receives the top boundary bit. Later words receive the previous word's pre-shift high bits. Reset all three carries at every new column.",
+  "Do not stop when the current substring score exceeds k. A later endpoint can score zero.",
+  "A match of cost d at j need not start at j-m. Insertions and deletions change the length of the best substring."
+]
+optimizations = [
+  "Specialize the one-word loop to keep masks and score in registers. Reuse Peq when comparing many texts to a fixed pattern.",
+  "For a large alphabet store only nonzero (symbol,word) masks. Each pattern position contributes to one such entry, so there are at most m nonzero entries.",
+  "For global distance only, swapping the two complete inputs preserves the score and may reduce vector width. Never swap the roles in substring mode.",
+  "If starts are required, retain or replay the last min(j,m+k) scalars at each reported endpoint and solve a separate traceback problem with a declared start tie policy. A qualifying alignment cannot consume more than m+k text scalars."
+]
+implementation_notes = [
+  "C and C++ can use uint64_t with unsigned constants. C# can use ulong with unchecked additions limited to the vector arithmetic. Rust can use overflowing_add. In arbitrary-precision languages explicitly mask each wrapping sum and complement.",
+  "Use scalar positions throughout. For UTF-8 byte offsets retain a separate boundary map if the caller needs it. Normalizing inputs can change lengths and requires an explicit mapping back to source locations.",
+  "For stream processing check that the next endpoint is representable before updating any word. The score is bounded by max(m,j) globally and m in substring mode."
+]
+example = """
+For P = abc and T = zabcx, the scores at endpoints 0 through 5 are [3,3,3,2,1,2] globally and [3,3,2,1,0,1] in substring mode. Global distance is 2. With k = 1 the substring results are [3,1], [4,0] and [5,1]. The exact interior match at 4 ignores the leading z.
+"""
+
+[[invariants]]
+id = "masks"
+statement = "Each active equality bit corresponds exactly to equality of its pattern scalar and the selected text scalar. Inactive high bits are zero."
+when = "After pattern compilation and for every lookup."
+
+[[invariants]]
+id = "differences"
+statement = "Pv and Mv are disjoint and encode the vertical differences for the current column. Their unused bits are clear."
+when = "At initialization and after each full column."
+
+[[invariants]]
+id = "bottom"
+statement = "The scalar score equals D[m,j] for the chosen top boundary. It changes at most once per column by at most one."
+when = "Before testing any endpoint or returning a final score."
+
+[[invariants]]
+id = "reports"
+statement = "Exactly the processed endpoints with score <= k have been emitted once in increasing order."
+when = "After processing the initial boundary and each subsequent substring column."
+
+[[operations]]
+id = "global-distance"
+behavior = "Return the exact Levenshtein distance between the entire pattern and the entire text using boundary bit 1."
+invariants = ["masks", "differences", "bottom"]
+
+[[operations]]
+id = "find-matches"
+behavior = "Use boundary bit 0 and report every qualifying exclusive endpoint and minimum score, including the initial endpoint when eligible."
+invariants = ["masks", "differences", "bottom", "reports"]
+
+[complexity]
+symbols = [
+  "m = number of pattern scalars",
+  "n = number of text scalars",
+  "B = ceil(m/64) words per vector, zero for an empty pattern",
+  "a = number of distinct pattern scalars",
+  "z = number of emitted endpoints"
+]
+model = "Unit-cost 64-bit operations and scalar access. The baseline uses a balanced map from symbols to dense B-word arrays, with one lookup per text scalar. The Unicode alphabet is bounded. Assume constant-cost emission of a pair."
+space = "O(1+(a+2)*B) words including masks and working vectors, excluding input and streamed output. A materialized result list adds O(z). Sparse masks can reduce the profile to O(1+m+B) words."
+reason = "Zeroing dense masks costs O(a*B). Each pattern scalar sets one bit. Each text scalar selects one mask and performs B constant-cost block updates. With constant-time symbol dispatch, after preprocessing, nonempty scans take Theta(n*ceil(m/64)) word operations for n > 0. Global distance and endpoint detection share this scan."
+
+[[costs]]
+operation = "global-distance"
+worst = "O(1 + (m+n)*log(a+2) + (a+n)*B)"
+typical = "One-word patterns require one update per text scalar. For long patterns the scan cost increases by one block per additional 64 pattern positions. Reusing a compiled pattern removes setup cost."
+auxiliary = "O(1+(a+2)*B) including pattern masks."
+
+[[costs]]
+operation = "find-matches"
+worst = "O(1 + (m+n)*log(a+2) + (a+n)*B + z)"
+typical = "The baseline evaluates every text boundary even when none qualify. Frequent matches increase delivery cost."
+auxiliary = "O(1+(a+2)*B) with streaming output. Add O(z) when collected."
+
+[[performance]]
+id = "short-query"
+operation = "global-distance"
+basis = "analytical"
+workload = "Compare a reused 48-scalar pattern containing 20 distinct symbols with 100000 candidate strings of 64 scalars each."
+environment = "One 64-bit CPU core, compact symbol dispatch, warm masks, decoded input and no traceback."
+expectation = "The scan performs 6400000 one-word updates. The 20 equality words occupy 160 bytes and the two difference words require 16 bytes before map and score overhead."
+bottlenecks = ["Symbol dispatch", "Column-to-column data dependency", "Per-candidate reset"]
+sensitivity = "At 65 pattern scalars each column needs two blocks and interword carries. Rebuilding a large dictionary for every short candidate can dominate scanning."
+comparison = "Full scalar dynamic programming evaluates 307200000 interior cells for the same comparisons."
+evidence = "100000*64 = 6400000 columns. Each scalar matrix has 48 rows of interior cells. Each equality word is eight bytes."
+limitations = "A block update uses several instructions. Cell counts alone do not establish a 48-fold speedup."
+
+[[performance]]
+id = "long-pattern"
+operation = "find-matches"
+basis = "analytical"
+workload = "Scan 1000000 text scalars with a 129-scalar pattern, 40 distinct pattern symbols and k = 2. Assume few reported endpoints."
+environment = "One 64-bit CPU core, predecoded text, dense masks per pattern symbol and streamed output."
+expectation = "Three blocks per column require 3000000 block updates. The equality masks occupy 960 bytes and the two difference vectors occupy 48 bytes. The last block uses just one active bit."
+bottlenecks = ["Cross-word carry propagation", "Symbol lookup", "Text decoding if input is not predecoded"]
+sensitivity = "A 128-scalar pattern needs only two blocks and 2000000 updates. At k >= 129 this workload emits 1000001 endpoint pairs regardless of text content."
+comparison = "A conventional free-prefix dynamic programming matrix evaluates 129000000 interior cells. A rolling scalar column reduces memory but retains those cell evaluations."
+evidence = "ceil(129/64) = 3. The three-word mask for each of 40 symbols costs 40*3*8 bytes."
+limitations = "Analytical work and payload counts exclude map metadata, callback overhead and CPU timing."
+
+[[checks]]
+id = "fixtures"
+operations = ["global-distance", "find-matches"]
+kind = "example"
+invariants = ["masks", "differences", "bottom", "reports"]
+procedure = "Read p and t as exact Unicode strings. A string-valued field may instead be an object with repeat, count and suffix. Expand it by repeating repeat exactly count times and appending suffix. Invoke the designated operation, using k only for find-matches."
+acceptance = "Require the exact integer, ordered array of [exclusive endpoint,score] pairs or named error."
+cases = ["global", "free-prefix", "classic", "overlap", "insert", "empty-pattern", "empty-text", "empty-global", "scalar", "combining", "full-word", "carry", "third-word", "negative"]
+
+[[cases]]
+id = "global"
+operation = "global-distance"
+input = '{"p":"abc","t":"zabcx"}'
+expected = '2'
+
+[[cases]]
+id = "free-prefix"
+operation = "find-matches"
+input = '{"p":"abc","t":"zabcx","k":1}'
+expected = '[[3,1],[4,0],[5,1]]'
+
+[[cases]]
+id = "classic"
+operation = "global-distance"
+input = '{"p":"kitten","t":"sitting"}'
+expected = '3'
+
+[[cases]]
+id = "overlap"
+operation = "find-matches"
+input = '{"p":"aba","t":"ababa","k":0}'
+expected = '[[3,0],[5,0]]'
+
+[[cases]]
+id = "insert"
+operation = "find-matches"
+input = '{"p":"abc","t":"axbc","k":1}'
+expected = '[[4,1]]'
+
+[[cases]]
+id = "empty-pattern"
+operation = "find-matches"
+input = '{"p":"","t":"ab","k":0}'
+expected = '[[0,0],[1,0],[2,0]]'
+
+[[cases]]
+id = "empty-text"
+operation = "find-matches"
+input = '{"p":"abc","t":"","k":3}'
+expected = '[[0,3]]'
+
+[[cases]]
+id = "empty-global"
+operation = "global-distance"
+input = '{"p":"","t":"abc"}'
+expected = '3'
+
+[[cases]]
+id = "scalar"
+operation = "find-matches"
+input = '{"p":"😀b","t":"a😀b","k":0}'
+expected = '[[3,0]]'
+note = "The reported offset counts three Unicode scalar values."
+
+[[cases]]
+id = "combining"
+operation = "global-distance"
+input = '{"p":"é","t":"e\u0301"}'
+expected = '2'
+note = "One precomposed scalar versus a base letter and a combining accent, without normalization."
+
+[[cases]]
+id = "full-word"
+operation = "global-distance"
+input = '{"p":{"repeat":"a","count":64,"suffix":""},"t":{"repeat":"a","count":63,"suffix":"b"}}'
+expected = '1'
+
+[[cases]]
+id = "carry"
+operation = "find-matches"
+input = '{"p":{"repeat":"a","count":65,"suffix":""},"t":{"repeat":"a","count":66,"suffix":""},"k":0}'
+expected = '[[65,0],[66,0]]'
+
+[[cases]]
+id = "third-word"
+operation = "global-distance"
+input = '{"p":{"repeat":"a","count":128,"suffix":"b"},"t":{"repeat":"a","count":127,"suffix":"b"}}'
+expected = '1'
+
+[[cases]]
+id = "negative"
+operation = "find-matches"
+input = '{"p":"a","t":"a","k":-1}'
+error = "invalid-threshold"
+
+[[checks]]
+id = "exhaustive-columns"
+operations = ["global-distance", "find-matches"]
+kind = "differential"
+invariants = ["differences", "bottom", "reports"]
+procedure = "Enumerate every pattern and text of lengths 0 through 6 over {a,b}, including empty strings. For both boundary modes compute a conventional integer DP column using method.state. Compare every bottom score including endpoint zero. Filter the reference scores for each k from 0 through m."
+acceptance = "All 127*127*2 = 32258 mode-specific score sequences agree. Global final distances and all filtered endpoint sequences match the reference."
+
+[[checks]]
+id = "word-boundaries"
+operations = ["global-distance", "find-matches"]
+kind = "differential"
+invariants = ["masks", "differences", "bottom"]
+procedure = """
+Use lengths 1, 2, 31, 32, 63, 64, 65, 66, 127, 128, 129, 191, 192, 193 and 257. At each length m truncate repetitions of each of a, ab and 😀abé to m scalar values to make P. Test eight texts in order: empty, P, z followed by P followed by z, P without its last scalar, P followed by a, m copies of b, P with x inserted after min(m,63) scalars, and reversed P. Keep duplicate cases. Compare every column in both modes to the scalar recurrence.
+"""
+acceptance = "All 720 mode-specific score sequences agree. The final active bit, including bit 63 of a full word, is read before shifting. No unused bit affects a later score."
+
+[[checks]]
+id = "streaming"
+operations = ["find-matches"]
+kind = "property"
+invariants = ["reports"]
+procedure = "For the overlap, scalar and carry fixtures split the UTF-8 text at every byte boundary. Process the two parts with an empty chunk between them, carrying decoder and vector state. Repeat with one-byte chunks."
+acceptance = "Outputs equal the unsplit fixture. Endpoints count scalar values, no duplicate boundary is emitted and incomplete multibyte sequences are retained until decoding completes."
+
+[[sources]]
+id = "myers"
+kind = "paper"
+title = "A Fast Bit-Vector Algorithm for Approximate String Matching Based on Dynamic Programming"
+authors = ["Gene Myers"]
+year = 1999
+locator = "https://doi.org/10.1145/316542.316550"
+note = "Journal of the ACM 46(3), pages 395–415. Basis for the difference vectors and word-parallel update. This entry fixes the global and substring interfaces, carry handling and Unicode conventions."

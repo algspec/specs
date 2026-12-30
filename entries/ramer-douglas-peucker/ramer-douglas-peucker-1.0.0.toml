@@ -1,0 +1,333 @@
+[spec]
+format = "1.1"
+format_url = "https://algspec.org/formats/1.1/"
+id = "ramer-douglas-peucker"
+version = "1.0.0"
+canonical_url = "https://algspec.org/specs/ramer-douglas-peucker-1.0.0.toml"
+title = "Ramer–Douglas–Peucker polyline simplification"
+summary = "Reduce an ordered planar path to a subsequence of its vertices. Split each span at its earliest farthest vertex until every replacement segment meets the distance tolerance."
+status = "draft"
+language = "en"
+updated = "2026-12-30"
+authors = ["OpenAI ChatGPT"]
+license = "CC0-1.0"
+origin = "Based on the supplied RDP brief, Ramer (1972) and Douglas and Peucker (1973). This entry defines its own index, tie, arithmetic and optional radial filtering conventions."
+
+[classification]
+kind = "algorithm"
+domains = ["computational-geometry", "cartography", "computer-graphics"]
+tasks = ["polyline-simplification", "geometric-data-reduction"]
+techniques = ["divide-and-conquer", "greedy-selection"]
+inputs = ["polyline", "real"]
+access = ["random-access", "in-memory"]
+properties = ["deterministic", "approximate", "offline", "out-of-place"]
+execution = ["serial"]
+aliases = ["RDP", "Douglas–Peucker"]
+tags = ["gps-tracks", "vector-graphics", "digital-ink", "curve-approximation"]
+maturity = "established"
+
+[assessment]
+applications = [
+  "For a GPS route, split at stops and waypoints, project each section into meters and retain the timestamps at the selected indices.",
+  "For vector graphics, flatten curves first and simplify in display coordinates. Reserve part of the pixel error budget for flattening.",
+  "For freehand drawings, simplify each completed stroke separately and pin pressure changes by splitting there first.",
+  "For geometric data reduction, store selected survey vertices at several tolerances and measure the resulting vertex counts and maximum deviations."
+]
+avoid = ["Use constrained simplification for shared borders or valid polygon rings.", "Use a time-aware metric for playback fidelity and a minimum-link method when vertex count must be optimal."]
+strengths = ["Retains original samples and their identities.", "Each replacement segment has a local error certificate that can be checked in one pass over the original path."]
+drawbacks = ["Can introduce crossings, collapse loops or separate shared edges.", "Repeatedly isolating one vertex can cause quadratic work.", "A sharp noise spike can force several splits."]
+implementation = "moderate"
+difficulty_reason = "The split rule is short. Consistent decisions near equality, safe stack use and correct index mapping after filtering require care."
+failure_modes = ["Infinite-line distance hides backtracking beyond an endpoint.", "Comparing against the previous raw sample during radial reduction can discard an arbitrarily long drift.", "An unchecked recursive implementation can exhaust the call stack."]
+supersession = "unknown"
+
+[contract]
+inputs = "P is an ordered finite array of n planar [x,y] pairs with zero-based indices. Supply epsilon and optionally rho. All coordinates and tolerances are finite real numbers in the same Cartesian units. Fixtures use keys P, epsilon and rho."
+outputs = "Return an array of original indices I in strictly increasing order. Join P[I[j]] to P[I[j+1]] by straight segments. Return no interpolated vertices."
+preconditions = ["The caller supplies a common Euclidean coordinate system with equal axis scales. Treat the path as an ordered chain even when its endpoints coincide."]
+postconditions = ["Preserve the input. For n >= 2 retain both 0 and n-1, even at identical coordinates.", "For every consecutive output pair i,j, every original point P[k] with i <= k <= j lies within epsilon + rho of the closed segment P[i] to P[j].", "Both traversals return the same indices under the specified comparison rules."]
+errors = ["Validate before simplification, including short inputs. Reject malformed P or nonfinite coordinates as invalid-path, then missing or invalid epsilon or invalid supplied rho as invalid-tolerance. Negative tolerances are invalid.", "Signal resource-exhausted if storage or index capacity is insufficient. Signal arithmetic-failure if a required comparison cannot be resolved. Leave input unchanged and expose no partial result on failure."]
+edge_cases = ["For n = 0, 1 or 2 return all available indices.", "Coincident endpoints define a singleton segment. All-identical input of length at least two keeps just its endpoint indices.", "Do not merge duplicates implicitly. Repeated coordinates compete by original index. At zero tolerance remove interiors exactly on the finite chord, including repeated points. A collinear excursion beyond the chord can survive.", "A closed chain can collapse to two equal positions. Results depend on the chosen starting vertex."]
+freedom = ["Use recursion or an explicit stack, any marker representation and any arithmetic that reproduces the specified comparisons."]
+accuracy = """
+With rho = 0 the maximum deviation per original subchain is at most epsilon.
+With rho > 0 the bound is epsilon + rho, which can be attained. For nonempty
+paths the same bounds hold for symmetric Hausdorff distance between the
+piecewise-linear traces in the input plane. They do not bound traversal
+timing, length loss, area change or order-sensitive Fréchet distance.
+All decisions use exact real comparisons on the represented input values.
+"""
+
+[[parameters]]
+id = "epsilon"
+type = "real"
+meaning = "Maximum accepted point-to-segment distance in the subdivision stage, in coordinate units."
+min = 0
+guidance = "For an overall planar budget B, choose epsilon <= B - rho. Larger values generally retain fewer points."
+
+[[parameters]]
+id = "rho"
+type = "real"
+meaning = "Preliminary radial threshold in coordinate units. Zero bypasses this stage entirely."
+min = 0
+default = 0
+guidance = "Keep zero for standard RDP. For oversampled paths try a small share of B, then evaluate total work and fidelity."
+
+[method]
+state = "Q holds increasing original indices, or is the identity mapping. A Boolean keep array over Q starts false. Pending spans have inclusive positions in Q."
+steps = """
+Validate and handle n <= 2 as specified.
+If rho = 0, set Q = [0,...,n-1]. Otherwise start Q = [0].
+For each original interior index i in increasing order in the radial pass,
+append i only if squared distance from P[i] to P[last(Q)] exceeds rho².
+Always append n-1 once at the end of that pass.
+Let m = length(Q), V[a] = P[Q[a]]. Mark keep[0] and keep[m-1].
+
+distance2(X,A,B):
+    u = B - A
+    w = X - A
+    L = dot(u,u)
+    s = dot(w,u)
+    if L = 0 or s <= 0: return dot(w,w)
+    if s >= L: return dot(X-B,X-B)
+    return (u.x*w.y - u.y*w.x)² / L
+
+split(a,b):
+    best = epsilon²
+    k = absent
+    for h = a+1 through b-1 in increasing order:
+        d = distance2(V[h],V[a],V[b])
+        if d > best:
+            best = d
+            k = h
+    return k
+
+Recursive traversal:
+    visit(a,b):
+        k = split(a,b)
+        if k is absent: return
+        keep[k] = true
+        visit(a,k)
+        visit(k,b)
+    visit(0,m-1)
+
+Explicit-stack traversal:
+    stack = [(0,m-1)]
+    while stack is nonempty:
+        (a,b) = pop(stack)
+        k = split(a,b)
+        if k is absent: continue
+        keep[k] = true
+        push(stack,(k,b))
+        push(stack,(a,k))
+
+Choose one traversal. Return Q[h] for each marked h in increasing order.
+A loop with no interior positions performs no iterations. Strict improvement
+selects the earliest maximum and accepts equality at the threshold.
+"""
+correctness = """
+The projection parameter s/L clamped to [0,1] gives the closest point on
+a nondegenerate segment. Inside it, squared parallelogram area divided by
+squared base length gives squared height. The zero-length branch needs no division.
+Every split introduces a new interior mark and leaves two strictly shorter
+spans. Thus traversal terminates. The terminal spans connect exactly the
+consecutive marks. Their Q vertices passed the epsilon test.
+
+Each discarded radial sample is within rho of its preceding survivor, which
+belongs to the same terminal span. The triangle inequality gives the combined
+bound. The closed neighborhood of a segment is convex, so edges between
+tested vertices satisfy the same bound. Conversely, the continuous nearest
+projection of that subchain onto its chord touches both endpoints and thus
+covers the chord. Each chord point therefore has a subchain point within the
+bound. A singleton chord is itself on the original chain.
+"""
+pitfalls = ["Do not replace strict comparisons with a fixed numerical slack. It changes both ties and threshold behavior.", "A global nearest-segment test can hide an error behind another branch of a crossing path. Check the matching index span.", "Never interpret a degree tolerance as a uniform distance in meters."]
+optimizations = ["Cache the chord vector and squared length per span. Compare squared rational distances by cross multiplication when products are safe.", "Process the smaller child immediately and defer the larger one to bound pending stack entries by O(log m) for m >= 2. Markers preserve output order."]
+implementation_notes = [
+  "Use certified bounds for fast floating-point decisions. If bounds overlap, recompute from original coordinates with exact dyadic or rational arithmetic. Guard overflow and underflow in differences, squares and products.",
+  "For GPS data unwrap longitude across the antimeridian and use a suitable local projection. For long tracks split into regions with pinned joins. Account for projection distortion and inverse mapping separately. Validate in the intended ground metric if a geodesic guarantee is needed.",
+  "For topology-sensitive output check self-intersections, ring size, orientation and shared boundaries. Reject invalid results or use a topology-preserving method."
+]
+example = """
+For P = [(0,0),(2,1),(2,2),(4,0)] and rho = epsilon = 1, retain
+index 1 in the radial pass and drop index 2 at exactly one unit from it.
+Index 1 is exactly one unit above the final chord, so RDP returns [0,3].
+The original peak is two units above the chord. Bypassing the radial pass
+at epsilon = 1 gives [0,2,3].
+"""
+
+[[invariants]]
+id = "partition"
+statement = "Pending and accepted spans partition the edges of Q. Adjacent spans share one marked endpoint and no span contains an interior mark."
+when = "After initialization and each complete split or acceptance."
+
+[[invariants]]
+id = "coverage"
+statement = "Each omitted original vertex between successive Q indices is within rho of the earlier surviving vertex."
+when = "After constructing Q."
+
+[[operations]]
+id = "simplify"
+behavior = "Apply the optional radial pass and one equivalent subdivision traversal, then emit marked original indices."
+invariants = ["partition", "coverage"]
+
+[complexity]
+symbols = ["n = original vertex count", "m = count entering subdivision", "k = output count"]
+model = "Random-access RAM with constant-cost arithmetic, comparisons and indexing. Exact arithmetic on variable-size operands incurs additional bit costs."
+space = "O(m + 1) auxiliary words for mapping, markers and worst-case pending spans, excluding input and O(k) output. Assumes Q grows on demand. Reserving n slots costs O(n + 1)."
+reason = "Validation and filtering scan n vertices. At each depth the spans share only endpoints and inspect at most m interiors in total. A chain peeling one vertex per split scans (m-2)+(m-3)+...+1 interiors. At most m-2 splits occur for m >= 2."
+
+[[costs]]
+operation = "simplify"
+best = "Theta(n + 1)"
+worst = "Theta(n + m² + 1), hence Theta(n²) without filtering for growing n"
+typical = "For roughly balanced subdivision to k retained vertices, O(n + m log(k+1) + 1). A single accepted chord takes linear time. No input distribution is assumed."
+
+[[performance]]
+id = "straight-track"
+operation = "simplify"
+basis = "analytical"
+workload = "100000 projected GPS samples all within 2 m of the endpoint segment, epsilon = 2 m and rho = 0."
+environment = "One CPU thread, contiguous binary64 coordinate pairs, implicit identity mapping and byte markers."
+expectation = "One sequential distance scan and a marker scan return two indices. Contiguous reads favor prefetching. No child spans need allocation."
+bottlenecks = ["Validation and memory traffic on large inputs.", "Exact fallback for near-threshold distances."]
+sensitivity = "A single outlier can trigger two further scans. A radial pass adds work unless shorter scans offset its cost."
+comparison = "The explicit stack and recursion each process only the root here."
+evidence = "99998 interior tests. Coordinate payload is 100000 × 16 = 1600000 bytes and the markers occupy 100000 bytes."
+limitations = "Derived payload and work counts exclude allocation overhead and cache effects. No timings were measured."
+
+[[performance]]
+id = "zigzag"
+operation = "simplify"
+basis = "analytical"
+workload = "10000 vertices (i, i mod 2) starting at i = 0, epsilon = 0.25 and rho = 0."
+environment = "Single CPU thread, packed coordinates, explicit stack and exact tie handling."
+expectation = "Repeated scans dominate despite good locality. Recursion can exhaust a small thread stack. All vertices survive."
+bottlenecks = ["Nearly full rescans of each suffix.", "Equal maxima can trigger exact comparisons."]
+sensitivity = "Doubling the length approximately quadruples the tests. Raising epsilon to 1 accepts the root."
+comparison = "An explicit stack avoids deep calls but performs the same distance tests. A radial threshold below 1 removes nothing."
+evidence = "A horizontal chord ties all opposite peaks. For a sloping chord the first and last interior vertices tie for greatest distance. The earliest wins in either case. This gives 9998 × 9999 / 2 = 49985001 tests."
+limitations = "This deliberately adverse geometry estimates operation counts only. It does not predict latency for ordinary tracks."
+
+[[checks]]
+id = "fixtures"
+operations = ["simplify"]
+kind = "example"
+cases = ["empty","one","pair","flat","tie","overshoot","loop","duplicate","threshold","direct","filtered","bad-radius","bad-path"]
+procedure = "Run each case with both traversals. Use rho = 0 when omitted."
+acceptance = "Match each index array or error exactly and leave P unchanged."
+
+[[checks]]
+id = "local-error"
+operations = ["simplify"]
+kind = "numerical"
+procedure = """
+Enumerate paths of lengths 0 through 5 over (0,0), (1,0), (0,1), (2,0)
+with repetition, for epsilon and rho independently in {0,0.5,1}. Check
+each consecutive output pair against every original vertex in its span.
+Compute the closest point by clamping the exact rational projection parameter
+to [0,1], using the first endpoint for a zero chord. Record the largest
+squared residual, taking zero for an empty set.
+"""
+acceptance = "Require increasing in-range indices, all existing endpoints, empty output for empty input and maximum squared residual <= (epsilon + rho)². Require identical traversal outputs."
+
+[[checks]]
+id = "boundary"
+operations = ["simplify"]
+kind = "numerical"
+procedure = "With binary64 inputs P = [(0,0),(1,y),(2,0)], epsilon = 1 and rho = 0, set y to the predecessor of 1, exactly 1 and the successor of 1. Repeat scaling all coordinates and epsilon by 2^600 and 2^-600."
+acceptance = "At each scale return [0,2], [0,2] and [0,1,2] respectively. No implicit slack is allowed."
+
+[[sources]]
+id = "ramer"
+kind = "paper"
+title = "An iterative procedure for the polygonal approximation of plane curves"
+authors = ["Urs Ramer"]
+year = 1972
+locator = "https://doi.org/10.1016/S0146-664X(72)80017-0"
+
+[[sources]]
+id = "douglas-peucker"
+kind = "paper"
+title = "Algorithms for the Reduction of the Number of Points Required to Represent a Digitized Line or its Caricature"
+authors = ["David H. Douglas", "Thomas K. Peucker"]
+year = 1973
+locator = "https://doi.org/10.3138/FM57-6770-U75U-7727"
+
+[[cases]]
+id = "empty"
+operation = "simplify"
+input = '{"P":[],"epsilon":0}'
+expected = '[]'
+
+[[cases]]
+id = "one"
+operation = "simplify"
+input = '{"P":[[2,3]],"epsilon":1}'
+expected = '[0]'
+
+[[cases]]
+id = "pair"
+operation = "simplify"
+input = '{"P":[[1,1],[1,1]],"epsilon":0,"rho":3}'
+expected = '[0, 1]'
+
+[[cases]]
+id = "flat"
+operation = "simplify"
+input = '{"P":[[1,1],[1,1],[1,1],[1,1]],"epsilon":0}'
+expected = '[0, 3]'
+
+[[cases]]
+id = "tie"
+operation = "simplify"
+input = '{"P":[[0,0],[1,1],[2,1],[3,0]],"epsilon":0.5}'
+expected = '[0, 1, 3]'
+
+[[cases]]
+id = "overshoot"
+operation = "simplify"
+input = '{"P":[[0,0],[3,0],[1,0]],"epsilon":1}'
+expected = '[0, 1, 2]'
+
+[[cases]]
+id = "loop"
+operation = "simplify"
+input = '{"P":[[0,0],[2,0],[0,0]],"epsilon":1}'
+expected = '[0, 1, 2]'
+
+[[cases]]
+id = "duplicate"
+operation = "simplify"
+input = '{"P":[[0,0],[1,1],[1,1],[2,0]],"epsilon":0}'
+expected = '[0, 1, 3]'
+
+[[cases]]
+id = "threshold"
+operation = "simplify"
+input = '{"P":[[0,0],[1,1],[2,0]],"epsilon":1}'
+expected = '[0, 2]'
+
+[[cases]]
+id = "direct"
+operation = "simplify"
+input = '{"P":[[0,0],[2,1],[2,2],[4,0]],"epsilon":1}'
+expected = '[0, 2, 3]'
+
+[[cases]]
+id = "filtered"
+operation = "simplify"
+input = '{"P":[[0,0],[2,1],[2,2],[4,0]],"epsilon":1,"rho":1}'
+expected = '[0, 3]'
+
+[[cases]]
+id = "bad-radius"
+operation = "simplify"
+input = '{"P":[],"epsilon":1,"rho":-1}'
+error = "invalid-tolerance"
+
+[[cases]]
+id = "bad-path"
+operation = "simplify"
+input = '{"P":[[1]],"epsilon":1}'
+error = "invalid-path"

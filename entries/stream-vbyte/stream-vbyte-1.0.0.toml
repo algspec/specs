@@ -1,0 +1,405 @@
+[spec]
+format = "1.1"
+format_url = "https://algspec.org/formats/1.1/"
+id = "stream-vbyte"
+version = "1.0.0"
+canonical_url = "https://algspec.org/specs/stream-vbyte-1.0.0.toml"
+title = "Stream VByte"
+summary = "Compress unsigned 32-bit arrays by storing four byte lengths per control byte ahead of a contiguous payload. Each control selects a shuffle that expands up to four integers without scanning for continuation bits."
+status = "draft"
+language = "en"
+updated = "2026-12-30"
+authors = ["AlgSpec contributors"]
+license = "CC0-1.0"
+origin = "Based on Stream VByte by Daniel Lemire, Nathan Kurz and Christoph Rupp. This entry specifies a strict, count-external block interface. Canonicality checks, error categories and checked monotone reconstruction are profile choices."
+
+[classification]
+kind = "algorithm"
+domains = ["information-retrieval", "databases", "time-series"]
+tasks = ["integer-compression", "integer-decompression"]
+techniques = ["variable-byte-encoding", "table-lookup", "byte-shuffle", "delta-encoding", "prefix-sum"]
+inputs = ["unsigned-integer-array", "byte-array"]
+access = ["in-memory", "sequential"]
+execution = ["serial", "simd"]
+properties = ["deterministic", "exact", "out-of-place"]
+aliases = ["StreamVByte", "Stream VByte 1234", "SVB"]
+resources = ["cpu", "bandwidth", "storage"]
+maturity = "established"
+
+[assessment]
+applications = [
+  "Scan posting lists where most document gaps are small but occasional large gaps would widen an entire bit-packed block.",
+  "Read batches of timestamp offsets or monotone counters with a known starting value."
+]
+avoid = [
+  "Use fixed-width storage for frequent direct indexing or mostly four-byte values.",
+  "Consider bit packing for long runs of uniformly narrow gaps, especially below eight bits.",
+  "Use an interleaved varint for isolated values when the count cannot be known before emission."
+]
+strengths = ["Control positions are known in advance, so mask lookups can overlap payload loads.", "An outlier increases only its own payload width."]
+drawbacks = ["Each full group costs two control bits per integer even for zero.", "Seeking requires accumulated widths and, in delta mode, a prior value or checkpoint.", "The count and mode must travel with the enclosing record."]
+implementation = "moderate"
+difficulty_reason = "The scalar codec needs shifts and bounded indexing. SIMD requires correct byte selectors, checked prefix sums and a safe last load even for a full group."
+failure_modes = ["A wrong count can move the payload boundary and silently change values.", "A wrong base shifts every reconstructed value.", "An unconditional vector load can fault at a page boundary."]
+supersession = "none-known"
+selection_advice = "Compute the exact size from a representative gap histogram. Compare full scan time including reconstruction, validation and output stores. Add independent blocks with offsets and bases for skipping."
+portability = "Define lane order by increasing byte address. On big-endian machines convert each little-endian lane to native order before arithmetic. Provide a scalar path for CPUs without byte shuffles."
+
+[[relations]]
+kind = "alternative"
+target = "Variable-byte encoding"
+reason = "Conventional VByte spends a continuation bit per byte. Separate controls allow eight payload bits per byte and direct group dispatch."
+sources = ["paper"]
+
+[[relations]]
+kind = "alternative"
+target = "Block binary packing"
+reason = "A shared bit width exploits narrow ranges. Per-value byte widths limit the effect of a single large gap."
+
+[contract]
+inputs = "Size and encode accept an ordered array x of n uint32 values. Decode accepts a nonnegative integer count n and an exact byte slice of length m. All operations take the same mode and base. The enclosing record supplies these metadata separately."
+outputs = "Size returns the exact byte count B. Encode returns B bytes with no header or padding. Decode returns exactly n uint32 values in original order. Results are deterministic."
+preconditions = ["Input storage remains readable and unchanged throughout the call. The caller supplies matching metadata for round trips."]
+postconditions = ["Inputs remain unmodified. Successful results belong to the caller.", "Decoding an encoding with its original metadata reproduces x. Re-encoding a successfully decoded block reproduces every input byte."]
+errors = [
+  "invalid-argument for an invalid type, negative count, unknown mode or out-of-range uint32 input or base. nonmonotone for a negative delta during size or encode.",
+  "truncated for missing controls or payload. trailing-data for bytes beyond the specified block. noncanonical for nonzero unused fields or a redundant high zero byte.",
+  "delta-overflow if a reconstructed value exceeds 4294967295. resource-limit for unrepresentable sizes, configured resource limits or allocation failure.",
+  "Return one applicable error and no result. Discard partial private output. Never read or write outside a supplied or allocated extent, including on failure."
+]
+edge_cases = ["Count zero requires zero bytes in either mode.", "Zero occupies one byte. Equal neighbors are legal in delta mode.", "A single value requires a whole control byte. A four-byte value may use all 32 bits."]
+freedom = ["Choose scalar or vector dispatch, table layout, loop unrolling and allocation strategy while preserving exact bytes and validation.", "If multiple defects coexist, any detected applicable error is allowed."]
+
+[[parameters]]
+id = "mode"
+type = "choice"
+choices = ["raw", "delta"]
+default = "raw"
+meaning = "Raw stores values directly. Delta stores first differences of nondecreasing values starting from base."
+
+[[parameters]]
+id = "base"
+type = "integer"
+min = 0
+max = 4294967295
+default = 0
+meaning = "Predecessor of x[0] in delta mode, in the same units as x. Ignored in raw mode."
+guidance = "Use zero for an independent list or the previous block's last value for a continuation. Store a checkpoint for independent decoding."
+
+[method]
+state = "No persistent state. Use zero-based indices, U = 4294967295, C = floor(n/4) + (1 if n mod 4 differs from zero else 0), payload cursor p = C and predecessor prev = base. Tables are immutable and independent of input."
+steps = """
+1. Validate arguments and use checked size arithmetic throughout. For size or encode,
+   visit x in order. In raw mode let y = x[i]. In delta mode require x[i] >= prev,
+   set y = x[i] - prev and then prev = x[i]. Define
+   w(y) = 1 + [y >= 256] + [y >= 65536] + [y >= 16777216],
+   where brackets denote 0 or 1. Sum B = C + sum_i w(y_i). Return B for size.
+   The worst-case capacity is C + 4*n. Compute it only if needed and check overflow.
+2. To encode, reserve B bytes, zero the first C bytes and repeat the transform
+   with prev reset to base. For g = floor(i/4), j = i mod 4 and w = w(y),
+   OR (w-1) << (2*j) into byte g. For k from 0 through w-1, append
+   (y >> (8*k)) AND 255 at p and increment p. Finish with p = B.
+   A final group of r = n mod 4 values uses only the low 2*r bits when r > 0.
+   Emit no payload for absent lanes.
+3. To decode, reject m < C before accessing any control. Let d = m-C.
+   Reject d < n as truncated or (d > 0 and floor((d-1)/4) >= n) as trailing-data
+   (equivalently d > 4*n in mathematical integers). Check output capacity and
+   resource limits before allocating n words. Set p = C and prev = base.
+   For each g in [0,C), read c = input[g], t = min(4,n-4*g).
+   If t < 4 require c >> (2*t) = 0. For j in [0,t) set
+   w_j = 1 + ((c >> (2*j)) AND 3), s_j = sum of widths before j.
+   Let L = sum of active widths. Require L <= m-p before any group payload load.
+4. Scalar path: for each active lane form y_j by ORing the unsigned terms
+   uint32(input[p+s_j+k]) << (8*k) for k in [0,w_j). For w_j > 1
+   require the last contributing byte to be nonzero, or report noncanonical.
+5. SIMD path: precompute 256 entries for t = 4 using step 3. Store L and a
+   16-byte mask M with M[4*j+k] = s_j+k if k < w_j and 0x80 otherwise,
+   for j,k in [0,4). A shuffle selects bytes 0..15 and writes zero for
+   0x80 (SSSE3 PSHUFB or equivalent table lookup). Load 16 bytes from p
+   only if m-p >= 16. Otherwise copy exactly L bytes to a zeroed 16-byte
+   local buffer and load that buffer, or use step 4. Shuffle and interpret
+   the four little-endian words. Require w(y_j) = w_j for each lane.
+   Use step 4 for a partial group and store only active results.
+6. Raw output is y_j. For scalar delta output, require y_j <= U-prev,
+   add y_j to prev and emit prev. For four vector lanes, let v = y.
+   First add v shifted toward higher lanes by one lane to v. Then add
+   the updated v shifted by two lanes to itself. Fill vacated lanes with
+   zero. Add the incoming prev to all lanes. With modulo-2^32 arithmetic
+   reject any unsigned decrease in [prev,v0,v1,v2,v3] before committing
+   these lanes. Set prev = v3. Write outputs starting at index 4*g.
+7. Advance p by L exactly once per group. After the last group require p = m,
+   otherwise report trailing-data. Publish the completed result only on success.
+"""
+correctness = """
+Every active two-bit code recovers its original width. The payload offsets partition
+the data into consecutive disjoint ranges. Little-endian assembly inverts emission,
+and the mask selects exactly the same bytes with zero extension. Minimal widths and
+zero unused fields give a unique representation for fixed metadata. The two vector
+adds accumulate one, then up to three preceding gaps per lane. Adding the incoming
+base yields the scalar prefixes modulo 2^32. At the first overflow the new residue
+is strictly below its predecessor because a gap is at most 2^32-1. The decrease
+test therefore catches every overflow. Each group consumes at least one value,
+and the final cursor check rules out unconsumed bytes.
+"""
+pitfalls = [
+  "Keep all C controls together. Interleaving each control with its four payloads changes the format.",
+  "A zero code denotes one byte, including for zero. Ignore absent lanes according to n.",
+  "Use unsigned comparisons for overflow. Signed comparisons fail across 0x80000000.",
+  "Valid-looking corruption can survive these checks. Protect metadata and payload together if integrity matters."
+]
+optimizations = ["For c = 0 widen four bytes directly after checking availability. For c = 255 load four little-endian words and still verify minimal widths.", "Store lengths separately from masks. With byte lengths the tables occupy 256 + 4096 bytes before alignment."]
+example = """
+For [0,256,65536,16777216,255], widths are [1,2,3,4,1]. The first control is
+0 + 4 + 32 + 192 = 228 (E4). The second is 00. The complete 13 bytes in hex are
+E4 00 | 00 00 01 00 00 01 00 00 00 01 | FF. The bars mark boundaries only.
+Mask E4 selects [0,Z,Z,Z, 1,2,Z,Z, 3,4,5,Z, 6,7,8,9] where Z means zero.
+Only 11 payload bytes remain at the first group, so a direct 16-byte load is unsafe.
+"""
+
+[[invariants]]
+id = "width"
+statement = "Each active width is the smallest positive byte count representing its transformed value. Each unused control field is zero in a canonical block."
+when = "After sizing each value and after emitting or validating its group, wherever control fields exist."
+
+[[invariants]]
+id = "cursor"
+statement = "The running byte count or cursor equals C plus all completed payload widths and never exceeds the checked extent when accessing a buffer."
+when = "Initially and after every completed group."
+
+[[invariants]]
+id = "carry"
+statement = "In delta mode prev is base before the first value and the last original or reconstructed value after each completed group. All accepted prefixes lie in [base,U]."
+when = "At group boundaries in each pass."
+
+[[operations]]
+id = "encoded-size"
+behavior = "Apply step 1 without writing a block."
+invariants = ["width", "cursor", "carry"]
+
+[[operations]]
+id = "encode"
+behavior = "Apply steps 1 and 2 to produce the canonical block."
+invariants = ["width", "cursor", "carry"]
+
+[[operations]]
+id = "decode"
+behavior = "Apply steps 3 through 7 using either expansion path with identical acceptance rules."
+invariants = ["width", "cursor", "carry"]
+
+[complexity]
+symbols = ["n = number of integers", "C = number of control bytes", "B = exact canonical byte count", "m = supplied byte count"]
+model = "Unit-cost word RAM with fixed 32-bit values, address-sized checked counters and constant vector width."
+space = "O(1) auxiliary space excluding input and result, including fixed tables and tail scratch. Results require one count, B bytes or 4n bytes respectively."
+reason = "Each pass processes at most four bytes per value. There are at most two passes and n+C <= B <= 4n+C. Bounds checks can reject an invalid extent without scanning m bytes."
+
+[[costs]]
+operation = "encoded-size"
+worst = "Theta(n+1)"
+typical = "One linear read of the original words with three threshold comparisons per value."
+io = "4n input bytes on success."
+
+[[costs]]
+operation = "encode"
+worst = "Theta(n+1)"
+typical = "Two linear passes for exact allocation. A caller with worst-case capacity can fuse them."
+io = "Two reads of 4n bytes and B logical result bytes for the specified two-pass method."
+
+[[costs]]
+operation = "decode"
+worst = "Theta(n+1)"
+typical = "One pass over C groups. Early rejection can take constant time."
+io = "B unique input bytes and 4n output bytes on success. Overlapping vector loads can fetch more bytes internally."
+
+[[performance]]
+id = "size-scan"
+operation = "encoded-size"
+basis = "analytical"
+workload = "One contiguous list of 1,048,576 uint32 document IDs, base zero, all gaps 1..127."
+environment = "Single CPU core, resident memory, branchless threshold tests."
+expectation = "Read 4 MiB to predict 1.25 MiB exactly. An extra scan can dominate short encoding pipelines when the input is cold."
+bottlenecks = ["Input bandwidth", "Reduction of width counts"]
+sensitivity = "Wider gaps change B but leave input traffic unchanged. Cache reuse reduces the second pass cost."
+comparison = "Fixed-width size follows from n alone. Exact VByte sizing also examines values and gives 1 MiB here."
+evidence = "Each group contributes four payload bytes and one control."
+limitations = "Logical byte counts exclude cache line transfers and framing."
+
+[[performance]]
+id = "encode-timestamps"
+operation = "encode"
+basis = "analytical"
+workload = "65,536 successive millisecond offsets starting at 1000 with constant increment 1000, delta mode, base zero."
+environment = "One CPU core with contiguous in-memory buffers and exact allocation."
+expectation = "The two passes read 512 KiB logically and produce 144 KiB, or 56.25% of fixed-width storage. Uniform widths simplify stores."
+bottlenecks = ["Second input traversal", "Variable-position payload writes"]
+sensitivity = "A change from 1000 to 100 ms lowers every width to one. Irregular intervals reduce store predictability."
+comparison = "For identical gaps VByte uses 128 KiB, 10-bit packing uses 80 KiB before headers, and fixed uint32 uses 256 KiB."
+evidence = "1000 needs ten bits, two base-128 digits or two payload bytes. Add 16 KiB of controls for Stream VByte."
+limitations = "Excludes common metadata. A periodic-series model could encode the interval once."
+
+[[performance]]
+id = "clueweb-postings"
+operation = "decode"
+basis = "published"
+workload = "ClueWeb09 Category B posting lists for one million frequent terms, grouped by powers of two in list length. Sequential differential decoding from zero including prefix sums."
+environment = "One Linux thread on a 3.4 GHz Intel Core i7-4770, GCC 4.8 -O3, resident compressed lists and a reused 4096-word output buffer. Turbo and SpeedStep disabled."
+expectation = "Group averages ranged from 1.1 to 4.0 billion integers/s. The most compressible groups decoded fastest."
+bottlenecks = ["Compressed input traffic", "Group address calculation", "Prefix reconstruction"]
+sensitivity = "Shorter lists tended to have wider gaps. A large destination that leaves cache changes the memory traffic."
+comparison = "Conventional VByte reached 0.3 to 1.1 billion integers/s and saved about 0.5 to 2 bits per integer. Stream VByte exceeded fixed-width memcpy for highly compressible groups and reached about 70% of copy speed in the worst case."
+evidence = "Section 5, Figure 5 and accompanying discussion in the original paper."
+limitations = "Historical codec measurements. The paper does not establish the throughput of this strict decoder or a bit-packing baseline. Copying fixed-width IDs requires no prefix sum."
+sources = ["paper"]
+
+[[observations]]
+scenario = "clueweb-postings"
+metric = "throughput"
+unit = "items/s"
+statistic = "range"
+low = 1100000000
+high = 4000000000
+scope = "Approximate extrema of reported mean reconstructed uint32 IDs per second across list-length groups, excluding disk access."
+
+[[performance]]
+id = "scan-tradeoffs"
+operation = "decode"
+basis = "judgment"
+workload = "Two 65,536-item delta scans, base zero. Each 128-gap posting block has 127 gaps of 5 and one of 65536. Timestamp gaps are all 1000 ms. Materialize all values."
+environment = "One SIMD CPU core, hot tables, resident contiguous input and identical reusable output buffers. Compare scalar VByte, vector Stream VByte, vector packing with one width byte per 128 gaps and a copy of absolute uint32 values."
+expectation = "Posting outliers favor Stream VByte over plain block packing in input traffic. Regular timestamps favor a specialized 10-bit unpacker when bandwidth limits throughput. Predictable VByte lengths reduce the benefit of shuffle dispatch."
+bottlenecks = ["Input bandwidth", "Shuffle and unpack throughput", "Validation and prefix dependencies", "Four output bytes per item"]
+sensitivity = "With hot input the fixed-width copy can win by doing less arithmetic. Sparse unpredictable width changes can penalize scalar VByte. Patched packing can isolate outliers."
+comparison = """
+Bytes per 128 values and percentage of 512-byte fixed-width storage, excluding common metadata:
+Postings: Stream VByte 162 (31.64%), VByte 130 (25.39%), packing 273 (53.32%).
+Timestamps: Stream VByte 288 (56.25%), VByte 256 (50%), packing 161 (31.45%).
+At equal input bandwidth alone, the posting scan can feed 273/162 times as many
+values as packing, while timestamps feed 161/288 times as many. These ratios
+describe input demand only. Output traffic and computation reduce their predictive value.
+"""
+evidence = "For postings add 32 controls to 127+3 bytes. VByte uses 127+3 bytes. Packing uses 128*17/8+1 bytes. For timestamps use two bytes per gap in both byte codecs and 128*10/8+1 bytes for packing."
+limitations = "Synthetic distributions and qualitative throughput predictions. No timing data for these workloads. A 65536 gap needs 17 bits even though its neighbors need only three."
+
+[[checks]]
+id = "fixtures"
+kind = "example"
+operations = ["encoded-size", "encode", "decode"]
+procedure = "Use defaults for omitted parameters. Interpret hex as consecutive byte pairs in address order. Compare encoded bytes, integer counts, arrays or error IDs as appropriate."
+acceptance = "Every result matches exactly. No error returns partial output."
+cases = ["empty", "size", "mixed", "inverse", "delta", "carry", "decrease", "missing-control", "short-group", "extra", "unused", "overlong", "overflow"]
+
+[[checks]]
+id = "shuffle-equivalence"
+kind = "differential"
+operations = ["encode", "decode", "encoded-size"]
+procedure = """
+For every control 0..255 and active count 1..4, retain only the low 2*t bits.
+For each width w generate both minimum (zero for width one, otherwise 256^(w-1))
+and maximum (256^w-1) values in all lane combinations. Encode in raw mode.
+Compare with independently concatenated little-endian bytes and the masked
+control. Decode both alone and followed, for full groups, by four U values
+to exercise direct loads. Force scalar and SIMD paths where supported.
+"""
+acceptance = "Size equals actual byte length, control and payload match, and both decoders recover exactly the generated sequence."
+invariants = ["width", "cursor"]
+
+[[checks]]
+id = "bounded-reads"
+kind = "property"
+operations = ["decode"]
+procedure = "For each valid block from shuffle-equivalence place every proper byte prefix immediately before an inaccessible page. Retain the original count. Also test intact blocks at the boundary and guard the output extent. Run under a bounds checker with both dispatch paths."
+acceptance = "Every proper prefix reports truncated, intact blocks decode correctly and no path faults or accesses bytes outside its declared buffers."
+
+[[checks]]
+id = "prefix-limits"
+kind = "property"
+operations = ["encode", "decode"]
+procedure = "For each index 0..8 start from base U-1 with nine zero gaps. Set the selected gap to 1, then 2 in a second trial. Raw-encode the gaps and delta-decode each block. Compare with sequential 64-bit accumulation."
+acceptance = "The first trial reaches U and stays there. The second reports delta-overflow for every selected index, including group boundaries."
+invariants = ["carry"]
+
+[[cases]]
+id = "empty"
+operation = "decode"
+input = '{"n":0,"hex":""}'
+expected = '[]'
+
+[[cases]]
+id = "size"
+operation = "encoded-size"
+input = '{"x":[0,256,65536,16777216,255]}'
+expected = '13'
+
+[[cases]]
+id = "mixed"
+operation = "encode"
+input = '{"x":[0,256,65536,16777216,255]}'
+expected = '"e40000000100000100000001ff"'
+
+[[cases]]
+id = "inverse"
+operation = "decode"
+input = '{"n":5,"hex":"e40000000100000100000001ff"}'
+expected = '[0,256,65536,16777216,255]'
+
+[[cases]]
+id = "delta"
+operation = "encode"
+input = '{"x":[100,101,357,358,360],"mode":"delta","base":100}'
+expected = '"1000000100010102"'
+
+[[cases]]
+id = "carry"
+operation = "decode"
+input = '{"n":5,"hex":"1000000100010102","mode":"delta","base":100}'
+expected = '[100,101,357,358,360]'
+
+[[cases]]
+id = "decrease"
+operation = "encode"
+input = '{"x":[2,1],"mode":"delta"}'
+error = "nonmonotone"
+
+[[cases]]
+id = "missing-control"
+operation = "decode"
+input = '{"n":5,"hex":"00"}'
+error = "truncated"
+
+[[cases]]
+id = "short-group"
+operation = "decode"
+input = '{"n":4,"hex":"ff01020304"}'
+error = "truncated"
+
+[[cases]]
+id = "extra"
+operation = "decode"
+input = '{"n":1,"hex":"000102"}'
+error = "trailing-data"
+
+[[cases]]
+id = "unused"
+operation = "decode"
+input = '{"n":1,"hex":"0401"}'
+error = "noncanonical"
+
+[[cases]]
+id = "overlong"
+operation = "decode"
+input = '{"n":1,"hex":"010100"}'
+error = "noncanonical"
+
+[[cases]]
+id = "overflow"
+operation = "decode"
+input = '{"n":4,"hex":"0001000100","mode":"delta","base":4294967294}'
+error = "delta-overflow"
+
+[[sources]]
+id = "paper"
+kind = "paper"
+title = "Stream VByte: Faster Byte-Oriented Integer Compression"
+authors = ["Daniel Lemire", "Nathan Kurz", "Christoph Rupp"]
+locator = "https://arxiv.org/abs/1709.08990"
+year = 2017
+note = "Preprint describing the separate streams, shuffle decoder and ClueWeb09 evaluation. Section 5 reports the historical throughput and space comparisons."

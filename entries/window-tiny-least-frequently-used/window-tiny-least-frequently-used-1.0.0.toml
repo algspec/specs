@@ -1,0 +1,466 @@
+[spec]
+format = "1.1"
+format_url = "https://algspec.org/formats/1.1/"
+id = "window-tiny-least-frequently-used"
+version = "1.0.0"
+canonical_url = "https://algspec.org/specs/window-tiny-least-frequently-used-1.0.0.toml"
+title = "Window Tiny Least Frequently Used"
+summary = "Give new keys a short LRU trial, then compare the departing window key with the least recently used probationary key using an aging frequency sketch. A segmented main cache protects entries that demonstrate reuse."
+status = "draft"
+language = "en"
+updated = "2026-12-30"
+authors = ["AlgSpec contributors"]
+license = "CC0-1.0"
+origin = "Fixed-window W-TinyLFU based on Einziger, Friedman and Manes. The small LRU window and segmented LRU main follow the published design. This profile fixes integer sizing, hash mixing, aging boundaries, saturation and tie handling for reproducible traces. It does not specify a particular Caffeine release."
+
+[classification]
+kind = "algorithm"
+domains = ["caching", "databases", "storage-systems"]
+tasks = ["cache-admission", "cache-replacement"]
+techniques = ["frequency-sketch", "count-min-sketch", "segmented-lru", "exponential-aging"]
+inputs = ["key-sequence"]
+access = ["in-memory", "random-access", "streaming"]
+execution = ["serial"]
+properties = ["deterministic", "online", "mutable", "approximate"]
+aliases = ["W-TinyLFU", "Window TinyLFU", "WTinyLFU"]
+tags = ["scan-resistance", "cache-eviction", "hit-ratio"]
+resources = ["memory", "cpu", "latency"]
+maturity = "established"
+
+[assessment]
+applications = [
+  "Cache equal-size pages when recurring hot pages compete with one-pass scans.",
+  "Cache repeatedly requested objects whose first few references arrive in a short burst.",
+  "Use when avoiding a backend read is worth extra per-request metadata updates."
+]
+avoid = [
+  "Consider plain LRU for abrupt disjoint working-set changes when the new set fits and rapid turnover is critical.",
+  "Consider a FIFO-based policy for heavily contended hit paths where ordered-list maintenance dominates.",
+  "Use a size- or cost-aware policy when object weights or miss penalties vary substantially."
+]
+strengths = ["The window can serve immediate reuse before frequency matters.", "History includes misses and rejected candidates, allowing a returning key to earn admission.", "A one-use scan need not displace repeatedly used main entries."]
+drawbacks = ["Four counter updates per request and periodic whole-sketch aging add CPU work.", "Stale history and incumbent-favoring ties can delay adaptation.", "Hash collisions can raise estimates for unrelated keys. Saturation hides differences between very hot keys."]
+implementation = "moderate"
+difficulty_reason = "The map and three orders must agree through promotion, demotion and rejection. Recording the wrong key or aging one request early changes future admissions."
+failure_modes = ["Comparing the incoming miss instead of the departing window key admits the wrong object.", "Counting hits alone prevents rejected keys from accumulating history.", "Treating a sketch hit as a cache hit can return nonexistent data.", "Shifting packed bytes without masking leaks high-nibble bits into neighboring counters."]
+supersession = "unknown"
+selection_advice = "Replay production requests at both equal entry capacity and equal total memory. Report hit ratios by phase, miss cost and latency during aging. Evaluate adaptive sizing separately if bursts routinely exceed the fixed window."
+portability = "Use logical unsigned shifts, explicit modulo-2^32 mixing and checked sizes. A doubly linked list or an array of stable node indices supports each recency order."
+
+[[relations]]
+kind = "uses"
+target = "TinyLFU"
+reason = "TinyLFU decides whether a candidate should replace a resident using recent request frequency. The window delays the decision."
+sources = ["tinylfu"]
+
+[[relations]]
+kind = "uses"
+target = "Segmented least recently used"
+reason = "Main-cache hits promote entries to a bounded protected segment. Its overflow returns to probation."
+
+[[relations]]
+kind = "alternative"
+target = "S3-FIFO"
+reason = "S3-FIFO uses FIFO queues, ghost history and small reuse counters. It avoids hit-time recency-list moves but may process several entries during eviction."
+sources = ["s3fifo"]
+
+[contract]
+inputs = "A finite or ongoing serial stream of request(k) calls on an initially empty cache. Keys have exact stable equality and a stable unsigned 32-bit hash h(k). Fixtures use unsigned 32-bit integer keys with h(k)=k. Every object consumes one entry. A miss represents a successful demand fill."
+outputs = "Each call returns (hit, removed). hit is exact residency immediately before the request. removed is the single key discarded from residency or a distinct no-removal marker. A rejected window candidate counts as removed. Internal moves do not."
+preconditions = ["Serialize requests. Keep equality, hash and configuration fixed. Equal keys have equal hashes.", "Use immutable keys or stable owned copies. Only submit completed demand accesses. Failed loads, invalidation, expiration, writes and concurrent fills are outside this profile."]
+postconditions = ["After the call the requested key is resident. Every resident occurs in exactly one segment and the exact directory.", "Each request records one observation, even on a miss, rejection or saturated counter. No probe, internal move or comparison records another observation.", "Hits never discard a key. A miss at capacity discards exactly one previous resident. Earlier misses grow residency by one.", "The cache retains key handles until removal. The returned removed key is usable independently of the released node."]
+errors = ["invalid-configuration for illegal sizes or relationships. Reject before initialization.", "resource-limit if checked size arithmetic or allocation fails. Reserve required storage before mutation. A failed call has no effect, including on counters and request phase."]
+edge_cases = ["At capacity three the defaults give one window slot, two main slots and a protected limit of one.", "Probation can use all currently vacant protected space. No capacity is reserved idle.", "When estimates tie, including at zero or saturation, retain the probationary incumbent.", "The counter reset follows the admission decision on the boundary request. Resident order survives aging."]
+accuracy = "Approximation affects frequency scores only. A score is a bounded heuristic for recent popularity. Collisions can inflate scores, while saturation, decay and integer rounding can reduce them relative to raw counts. No unbiasedness, frequency error bound or optimal hit ratio is claimed. Exact key equality determines every hit and miss."
+freedom = ["Choose the exact directory, linked-order representation and sketch storage, including lazy aging, provided every request observes the specified counters, scores, aging boundary and segment orders.", "Use scalar or equivalent packed or vectorized counter updates that preserve the defined increments, saturation, halving and gate behavior."]
+
+[[parameters]]
+id = "capacity"
+type = "integer"
+min = 3
+max = 2147483647
+meaning = "C, maximum number of resident keys including the window."
+
+[[parameters]]
+id = "window-size"
+type = "integer"
+min = 1
+meaning = "W, fixed window capacity. Require W <= C-2. If omitted use max(1,floor(C/100))."
+guidance = "Increase only after measuring reuse distances. Each additional slot reduces main capacity M=C-W."
+
+[[parameters]]
+id = "protected-limit"
+type = "integer"
+min = 1
+meaning = "P, maximum protected size. Require P <= M-1. If omitted use floor(4*M/5)."
+guidance = "The remaining M-P slots provide the minimum probation size when main is full."
+
+[[parameters]]
+id = "sketch-width"
+type = "integer"
+min = 1
+max = 4294967296
+meaning = "D counters per row, a power of two. If omitted use the smallest power of two at least 2*C. Four rows are mandatory."
+guidance = "Wider rows reduce collision pressure. Width one is useful for forced-collision testing."
+
+[[parameters]]
+id = "aging-interval"
+type = "integer"
+min = 1
+meaning = "A requests between halvings. If omitted use 10*C. The interval counts every request, including saturated updates."
+guidance = "Shorter intervals forget old popularity faster but spend more time aging. A=1 clears all freshly incremented counters after every decision from a cold start."
+
+[[parameters]]
+id = "doorkeeper"
+type = "boolean"
+default = false
+meaning = "Enable the optional one-epoch Bloom filter that records initial observations before updating sketch counters."
+guidance = "Useful for many one-use keys. Changes admission traces, consumes D extra bytes and requires clearing the filter on aging."
+
+[method]
+state = """
+Maintain an exact equality-checked directory mapping each resident key to
+its node, segment and stable hash. Three doubly linked orders run from least
+to most recently used: window WQ, probation Q and protected H. Initially
+all are empty. Each key appears once. M=C-W limits |Q|+|H| together.
+
+The sketch S has four rows of D unsigned four-bit counters initially zero.
+Flatten at index r*D+j. Even indices occupy the low nibble, odd indices
+the high nibble of the same byte. Allocate exactly 2*D bytes. If enabled,
+the doorkeeper G has 8*D initially zero bits. Phase t starts at zero.
+"""
+steps = """
+1. Define mix(k,r) using the following unsigned 32-bit operations. Reduce
+   each addition and multiplication modulo 2^32. Right shifts are logical.
+   x = h(k) + (r+1)*0x9e3779b9
+   x = (x XOR (x >> 16))*0x85ebca6b
+   x = (x XOR (x >> 13))*0xc2b2ae35
+   return x XOR (x >> 16)
+   For each r in 0..3 address S[r, mix(k,r) AND (D-1)].
+   For the optional gate, rows r=4,5,6 give bit indices
+   floor(mix(k,r)*(8*D)/2^32) using exact wide arithmetic. A gate hit
+   means all three bits are set. Repeated bit positions are harmless.
+2. Look up k in the exact directory and save the hit flag. Observe k ONCE
+   before changing residency. With no gate, increment all four addressed
+   counters independently to min(15,old+1). With a gate, test before
+   setting bits. On a gate miss set the three bits and skip all increments.
+   On a gate hit increment all four counters as above. For any key x,
+   score(x) is the minimum of its four counters plus one if the gate
+   is enabled and currently hits x. Score reads never train the sketch.
+3. Initialize removed to no-removal. On a window or protected hit move k
+   to the MRU end of its current order. On a probation hit detach k from Q
+   and append it to H. If |H| exceeds P, move the LRU of H to the MRU of Q.
+   Update segment tags on every move. On any hit proceed to step 6.
+4. On a miss append k to the MRU end of WQ and add its directory entry.
+   If |WQ| <= W proceed to step 6. Otherwise detach the LRU of WQ as
+   candidate x. If |Q|+|H| < M append x to the MRU of Q without a contest
+   and proceed to step 6.
+5. Main is full. Let y be the LRU of Q. Compare the two scores after
+   observing k, even if k shares sketch cells with x or y. Only when
+   score(x) > score(y), remove y and append x to the MRU of Q. Otherwise
+   discard x and leave both main lists unchanged. Erase the discarded
+   key from the directory and set removed to that key. Never erase its
+   sketch history. The new k stays in WQ in either case.
+6. If t=A-1, halve every counter independently rounding down, clear all
+   optional gate bits and set t=0. Otherwise increment t. Return the saved
+   hit flag and removed key or no-removal. The next request sees the new
+   scores. Avoid computing t+1 before the boundary test on narrow counters.
+"""
+correctness = """
+A hit reorders one key or transfers it between main lists. A promotion may
+demote one protected entry, preserving main size. A miss adds a new distinct
+key. Window overflow produces exactly one candidate. When main is full,
+|Q|=M-|H| >= M-P >= 1, so a victim exists. Exactly one of candidate and
+victim leaves, restoring capacity. W>=1 ensures the new key remains.
+Directory edits mirror each transfer or discard. By induction hits are exact
+regardless of sketch collisions. Saturating updates and integer halving
+preserve each nibble. With the phase test, exactly A observations precede
+each reset. List edits are bounded and every sweep visits finite storage.
+"""
+pitfalls = [
+  "A window hit refreshes the window only. Promotion applies to probation hits.",
+  "Do not enforce a hard probation cap of M-P. During warmup the whole main cache may be probationary.",
+  "Use one increment per selected counter, including for keys that never enter main. A conservative minimum-only update is a different variant.",
+  "Compute the optional gate contribution separately for both competitors and clear it on the same schedule as the sketch.",
+  "Keep the original equality key in the directory. A shared 32-bit hash intentionally gives shared history but never shared residency."
+]
+optimizations = [
+  "Use stable node indices and segment tags to splice lists in constant time. Reserve one staging node or hold the candidate in a local handle to accommodate transient overflow.",
+  "For each packed byte b compute (b >> 1) AND 0x77. This halves both nibbles without cross-contamination. The same mask repeated across a word or SIMD register permits bulk aging.",
+  "A lazy epoch implementation must apply all deferred halvings before each read or write. Four missed halvings zero a four-bit counter. Gate bits must likewise behave as cleared at each boundary.",
+  "Adaptive window sizing is a separate policy. A hill climber can compare hit ratios over successive samples, continue or reverse a window-size change and rebalance the segments. Such a policy must define steps, bounds, measurement periods and transfers. It is disabled here and changes the reference traces."
+]
+implementation_notes = [
+  "All frequency and gate memory is separate from the resident directory. Packed sketch cost is 2D bytes for four rows. The optional 8D-bit doorkeeper raises that to 3D bytes.",
+  "At equal resident capacity with 32-bit links, intrusive LRU needs two links or 8 bytes per entry. This profile uses those links plus a segment tag and the sketch. At C=1000,D=2048 a byte tag and packed sketch give 13096 policy bytes versus 8000 for LRU, excluding heads, alignment, directory, cached hashes, keys and values.",
+  "An exact resident LFU with LRU ties can use two links, a 64-bit count and a 32-bit frequency-bucket handle per node, or 20 logical bytes plus bucket records. Hits move between frequency buckets. Lifetime counts need an overflow policy and can retain stale popularity. LFU implementations vary.",
+  "S3-FIFO hits update a small saturating reuse counter without relinking. An illustrative ring layout uses C four-byte resident handles, packed two-bit counters and G eight-byte ghost IDs, totaling 4C+ceil(C/4)+8G bytes before ghost lookup metadata, queue slack and tags. For C=1000,G=900 that is 11450 bytes. Its eviction loop can inspect or requeue multiple keys. The ghost index may dominate the difference."
+]
+example = """
+For C=5,W=1,P=2,D=64,A=100 without a gate, request 1,2,3,4,5,1,2,3.
+The orders are WQ=[5], Q=[4,1], H=[2,3]. Promotion of 3 demoted 1.
+Request 6. Candidate 5 ties incumbent 4 at one and loses. Request 5 again.
+Candidate 6 loses its tie, but 5 now has two observations. Request 7.
+Departing 5 beats 4 by two to one. End with WQ=[7], Q=[1,5], H=[2,3].
+"""
+
+[[invariants]]
+id = "directory"
+statement = "Resident keys form the disjoint union of WQ, Q and H. Exactly one directory entry points to each node with its current segment tag."
+when = "At initialization and each request boundary."
+
+[[invariants]]
+id = "bounds"
+statement = "|WQ| <= W, |H| <= P, |Q|+|H| <= M and total residency <= C. A full main has at least one probationary entry."
+when = "At request boundaries and immediately before an admission comparison."
+
+[[invariants]]
+id = "history"
+statement = "Each counter lies in 0..15. Phase equals completed request count modulo A. Observations include all misses. Scores lie in 0..15 without the gate and 0..16 with it."
+when = "After every completed request."
+
+[[invariants]]
+id = "contest"
+statement = "On a full miss the departing window LRU replaces the prior probation LRU exactly when its post-observation, pre-aging score is strictly larger."
+when = "At the end of every full-cache miss, referring to the saved comparison."
+
+[[operations]]
+id = "request"
+behavior = "Execute steps 1 through 6 as one serialized demand access. All admissions, evictions, promotions, demotions and aging are internal effects of this operation."
+invariants = ["directory", "bounds", "history", "contest"]
+
+[complexity]
+symbols = ["C = resident capacity", "D = counters per sketch row", "A = requests per aging interval", "N = number of requests"]
+model = "Unit-cost key hashing and equality, fixed-width arithmetic, fixed four-row sketch, chained hash directory with bounded average load and preallocated linked nodes. Eager aging visits all packed bytes."
+space = "O(C+D) policy and directory storage excluding object payloads. The sketch occupies 2D bytes plus D optional gate bytes. Staging requires O(1) additional handles."
+reason = "Normal processing performs a constant number of dictionary operations, four counter updates at most, up to two admission scores and bounded list splices. A pathological directory bucket can contain C keys. There are floor(N/A) full sweeps from a cold start. Initialization costs O(C+D)."
+
+[[costs]]
+operation = "request"
+worst = "O(C+D) on a directory collision chain coinciding with eager aging"
+typical = "Expected constant work away from a reset with well-dispersed directory hashes. A reset adds Theta(D) byte processing."
+amortized = "Expected O(1+D/A) per request after initialization under uniform directory hashing. With default sizes D=Theta(C) and A=10C this is expected O(1)."
+auxiliary = "O(1) per request beyond the allocated cache and sketch."
+
+[[performance]]
+id = "popularity-shift"
+operation = "request"
+basis = "analytical"
+workload = "100000 requests. Uniform draws from keys 0..799 for 50000 requests, then from 800..1599. See trace-replay for the exact stream."
+environment = "Serial in-memory policy model, cold start, 1000 equal-size entries, fixed defaults and identity hashes. Count demand hits only."
+expectation = "92897 hits (92.897%). The first 10000 requests after the switch yield 4296 hits. The next 10000 yield 9401. Both final 10000-request intervals yield 10000 each."
+bottlenecks = ["Stale protected entries", "Old sketch counts", "Admission ties"]
+sensitivity = "A shorter interval can help scores decay earlier. A larger window gives the incoming set more time to prove reuse."
+comparison = "Equal-capacity LRU gets 98400 hits (98.400%), including 9200 immediately after the switch in the first 10000 requests. Each working set fits and LRU displaces stale entries rapidly."
+evidence = "Exact finite-trace enumeration under trace-replay. The first phase gives 49200 hits for both policies."
+limitations = "A disjoint switch at an aging boundary is a particular stress case. Results are trace counts, not production estimates or latency measurements."
+
+[[performance]]
+id = "scan"
+operation = "request"
+basis = "analytical"
+workload = "Ten cycles of 4000 uniform references to 600 hot keys, followed by 6000 unique never-reused scan keys."
+environment = "Same cold 1000-entry serial model as trace-replay. No prefetch, expiration or bypass."
+expectation = "39386 hits (39.386%). With every scan access a compulsory miss the overall ceiling is 40%. The hot portions achieve 39386/40000 = 98.465%."
+bottlenecks = ["Compulsory scan misses", "Window churn", "Sketch updates on rejected keys"]
+sensitivity = "Short scans that fit beside the hot set reduce the advantage. Repeated scans can make formerly cold items competitive."
+comparison = "Equal-capacity LRU gets 34009 hits (34.009%). Each scan exceeds capacity and flushes the hot set."
+evidence = "Exact enumeration of the scan construction in trace-replay. W-TinyLFU hot hits by cycle are 3400, 3986 and eight cycles of 4000."
+limitations = "Uniform hot keys and one-use scan keys deliberately isolate pollution. A scan-aware application could bypass the cache."
+
+[[performance]]
+id = "bursts"
+operation = "request"
+basis = "analytical"
+workload = "2500 disjoint bursts. Each cycles over eight fresh keys five times for 40 requests. No reuse between bursts."
+environment = "Cold serial 1000-entry model, ten window slots, no gate. See trace-replay."
+expectation = "80000 hits (80%). Each burst begins with eight misses and has 32 immediate hits entirely within the window."
+bottlenecks = ["Compulsory first accesses", "Window list updates", "Sketch writes with no additional hit benefit"]
+sensitivity = "If the cycle exceeds ten distinct keys, reuse can occur after window exit. Then admission and stale incumbents matter."
+comparison = "LRU also yields 80000 hits with less bookkeeping. The trial window alone suffices for this burst size."
+evidence = "2500*32 hits by direct counting, confirmed by the deterministic replay."
+limitations = "Perfectly periodic bursts omit interleaved background requests."
+
+[[performance]]
+id = "zipf"
+operation = "request"
+basis = "analytical"
+workload = "100000 draws over 10000 ranked objects. Integer weights floor(1000000/rank) approximate a Zipf exponent of one."
+environment = "Cold serial 1000-entry model with the fixed sketch and deterministic sampler in trace-replay."
+expectation = "73005 hits (73.005%). The first 10000 requests yield 6590 hits and the last 10000 yield 7466."
+bottlenecks = ["Sketch collisions among tail keys", "Compulsory misses", "Aging sweeps"]
+sensitivity = "Flatter popularity reduces the predictive benefit of history. Larger sketches reduce collisions while increasing aging traffic."
+comparison = "Equal-capacity LRU gets 67277 hits (67.277%). The gap on this sequence is 5.728 percentage points."
+evidence = "Exact enumeration of one discretized Zipf trace using the generation rules in trace-replay."
+limitations = "One deterministic pseudorandom sequence with integer weights and slight modulo bias. These percentages describe that sequence only."
+
+[[performance]]
+id = "policy-overhead"
+operation = "request"
+basis = "analytical"
+workload = "1000 resident entries, D=2048, A=10000, gate off, one million requests from cold start."
+environment = "Serial CPU, packed counters and four-byte list indices. Compare logical layout sizes from method.implementation_notes. Payload and common directory storage excluded."
+expectation = "A 4096-byte sketch is swept 100 times, processing 409600 bytes in total beyond ordinary probes. The modeled resident policy plus sketch uses 13096 bytes. Reset work arrives in bursts."
+bottlenecks = ["Four scattered counter accesses", "List relinking", "Eager reset tail latency"]
+sensitivity = "Enabling the gate adds 2048 bytes and three bit probes per observation. Larger capacities push the sketch beyond small CPU caches."
+comparison = "Illustrative LRU uses 8000 bytes and relinks hits. Exact bucketed LFU uses 20000 bytes plus frequency buckets and changes frequency membership. S3-FIFO uses 11450 bytes plus its ghost directory and queue overhead, with small counter updates on hits."
+evidence = "100 sweeps of 2D bytes. Logical byte arithmetic and assumptions appear in implementation_notes."
+limitations = "No allocator, padding or contention costs. LFU and S3-FIFO comparisons concern bookkeeping and memory only. Equal entry counts need not imply equal total memory."
+sources = ["s3fifo", "tinylfu"]
+
+[[observations]]
+scenario = "policy-overhead"
+metric = "memory"
+unit = "bytes"
+statistic = "single"
+value = 13096
+scope = "Modeled 1000 resident nodes with two four-byte indices and one byte tag each plus 4096 sketch bytes, excluding directory, hashes, heads, staging, padding and payload."
+
+[[checks]]
+id = "trace-replay"
+kind = "differential"
+operations = ["request"]
+procedure = """
+For each workload independently initialize both policies empty with C=1000,
+W=10, M=990, P=792, D=2048, A=10000, gate off, h(k)=k. Baseline LRU
+moves each hit to MRU and on each full miss removes its LRU before adding k.
+Count hits BEFORE mutation, including cold starts in the denominator.
+For i=0..99999 start with s=1 before the first iteration of each workload.
+Advance once on EVERY iteration, including scan positions:
+s=(1664525*s+1013904223) mod 2^32. Use exact integer intermediates.
+Shift: k=floor(800*s/2^32) plus 800 if i>=50000.
+Scan: if i mod 10000 < 4000 use floor(600*s/2^32), else use 10000+i.
+Bursts: k=8*floor(i/40)+(i mod 8).
+Zipf: form cumulative weights for ranks r=1..10000 using floor(1000000/r).
+Their sum is 9782694. Select the first rank whose cumulative sum strictly
+exceeds s mod 9782694. Use k=r-1. Replay each trace on both policies.
+"""
+acceptance = "Exact hit counts in order (W-TinyLFU, LRU) are shift (92897,98400), scan (39386,34009), bursts (80000,80000), Zipf (73005,67277). Require the phase counts in the corresponding scenarios as well."
+
+[[checks]]
+id = "fixtures"
+kind = "example"
+operations = ["request"]
+procedure = "Start empty for each fixture. Input C,W,P,D,A and gate specify the configuration. Replay keys in order with identity hashes. Record a hit bit string in time order and a removed array using null for no removal. Compare final w,q,p in LRU-to-MRU order, phase t and score of the final requested key after any aging."
+acceptance = "All hit bits, removed keys, lists, phases and scores agree exactly."
+cases = ["minimum", "promote-demote", "tie", "strict-win", "window-refresh", "saturation", "aging", "collision", "gate", "gate-reset", "boundary-win"]
+
+[[checks]]
+id = "model-equivalence"
+kind = "property"
+operations = ["request"]
+procedure = "Enumerate every length-seven sequence over keys 0..3 at C=3,W=1,P=1,D=8,A=3, with the gate both off and on. Compare a linked implementation with a reference using plain ordered arrays and unpacked counters. Check all invariants after each request and score all four keys without training them."
+acceptance = "All 32768 runs agree on hits, removals, segment orders, counters, gate contents, phase and scores after every prefix. No duplicate or untracked resident exists."
+invariants = ["directory", "bounds", "history", "contest"]
+
+[[checks]]
+id = "packed-decay"
+kind = "property"
+operations = ["request"]
+procedure = "For every possible packed byte from 0 through 255, compare the bulk aging transform with independent floor division of the low and high nibbles by two. Then repeatedly observe a single key for 32 requests at A=32 with gate disabled."
+acceptance = "All 256 byte results agree. The key reaches 15 on request 15, remains at 15 through request 31, and has score 7 and phase zero after request 32."
+
+[[checks]]
+id = "score-inflation"
+kind = "numerical"
+operations = ["request"]
+invariants = ["history"]
+procedure = """
+With the gate disabled and A=1000 so no aging occurs, replay single-key
+streams of lengths 0 through 20 and the multi-key streams over keys 0, 1
+and 2 of lengths up to 12 at D=1 (forced collisions) and at D=64. After
+each prefix compute the exact observation count of each key and score(x)
+as the minimum of its four counters from an unpacked reference. Reading
+scores must not train the sketch.
+"""
+acceptance = "Every score lies in 0..15. For a single-key stream the score equals min(20-length count,15) at both widths. At D=1 a score is never below the exact count of its key while that count is at most 15, because colliding keys only add increments to the shared counters. Scores are unchanged by the reads used to measure them."
+
+[[sources]]
+id = "tinylfu"
+kind = "paper"
+title = "TinyLFU: A Highly Efficient Cache Admission Policy"
+authors = ["Gil Einziger", "Roy Friedman", "Ben Manes"]
+locator = "https://arxiv.org/abs/1512.00727"
+year = 2015
+note = "Preprint on recent frequency estimation, aging, the doorkeeper and window-based admission."
+
+[[sources]]
+id = "adaptive"
+kind = "article"
+title = "Adaptive Software Cache Management"
+locator = "https://www.systor.org/2019/slides/S1P2%20Adaptive%20Software%20Cache%20Management.pdf"
+year = 2019
+note = "Background for adaptive window allocation. Only fixed sizing is used for the reported traces."
+
+[[sources]]
+id = "s3fifo"
+kind = "article"
+title = "S3-FIFO: Simple and Scalable caching with three Static FIFO queues"
+locator = "https://s3fifo.com/"
+note = "Queue organization and hit-path reuse counters. The illustrative memory layout is local to this entry."
+
+[[cases]]
+id = "minimum"
+operation = "request"
+input = '{"keys":[0,1,2,0,1,3],"C":3,"W":1,"P":1,"D":64,"A":100,"gate":false}'
+expected = '{"hits":"000110","removed":[null,null,null,null,null,2],"w":[3],"q":[0],"p":[1],"t":6,"score":1}'
+
+[[cases]]
+id = "promote-demote"
+operation = "request"
+input = '{"keys":[1,2,3,4,5,1,2,3],"C":5,"W":1,"P":2,"D":64,"A":100,"gate":false}'
+expected = '{"hits":"00000111","removed":[null,null,null,null,null,null,null,null],"w":[5],"q":[4,1],"p":[2,3],"t":8,"score":2}'
+
+[[cases]]
+id = "tie"
+operation = "request"
+input = '{"keys":[1,2,3,4,5,1,2,3,6],"C":5,"W":1,"P":2,"D":64,"A":100,"gate":false}'
+expected = '{"hits":"000001110","removed":[null,null,null,null,null,null,null,null,5],"w":[6],"q":[4,1],"p":[2,3],"t":9,"score":1}'
+
+[[cases]]
+id = "strict-win"
+operation = "request"
+input = '{"keys":[1,2,3,4,5,1,2,3,6,5,7],"C":5,"W":1,"P":2,"D":64,"A":100,"gate":false}'
+expected = '{"hits":"00000111000","removed":[null,null,null,null,null,null,null,null,5,6,4],"w":[7],"q":[1,5],"p":[2,3],"t":11,"score":1}'
+
+[[cases]]
+id = "window-refresh"
+operation = "request"
+input = '{"keys":[1,2,1,3],"C":5,"W":2,"P":2,"D":64,"A":100,"gate":false}'
+expected = '{"hits":"0010","removed":[null,null,null,null],"w":[1,3],"q":[2],"p":[],"t":4,"score":1}'
+
+[[cases]]
+id = "saturation"
+operation = "request"
+input = '{"keys":[9,9,9,9,9,9,9,9,9,9,9,9,9,9,9,9,9],"C":5,"W":1,"P":2,"D":64,"A":100,"gate":false}'
+expected = '{"hits":"01111111111111111","removed":[null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null],"w":[9],"q":[],"p":[],"t":17,"score":15}'
+
+[[cases]]
+id = "aging"
+operation = "request"
+input = '{"keys":[9,9,9,9,9,9,9,9,9,9,9,9,9,9,9,9],"C":5,"W":1,"P":2,"D":64,"A":16,"gate":false}'
+expected = '{"hits":"0111111111111111","removed":[null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null],"w":[9],"q":[],"p":[],"t":0,"score":7}'
+
+[[cases]]
+id = "collision"
+operation = "request"
+input = '{"keys":[1,2,3,3,3,4],"C":3,"W":1,"P":1,"D":1,"A":100,"gate":false}'
+expected = '{"hits":"000110","removed":[null,null,null,null,null,3],"w":[4],"q":[1,2],"p":[],"t":6,"score":6}'
+
+[[cases]]
+id = "gate"
+operation = "request"
+input = '{"keys":[1,1,2,3,4,5,1],"C":5,"W":1,"P":2,"D":64,"A":100,"gate":true}'
+expected = '{"hits":"0100001","removed":[null,null,null,null,null,null,null],"w":[5],"q":[2,3,4],"p":[1],"t":7,"score":3}'
+
+[[cases]]
+id = "gate-reset"
+operation = "request"
+input = '{"keys":[1,1,1,1],"C":5,"W":1,"P":2,"D":64,"A":4,"gate":true}'
+expected = '{"hits":"0111","removed":[null,null,null,null],"w":[1],"q":[],"p":[],"t":0,"score":1}'
+
+[[cases]]
+id = "boundary-win"
+operation = "request"
+input = '{"keys":[1,2,3,3,4],"C":3,"W":1,"P":1,"D":64,"A":5,"gate":false}'
+expected = '{"hits":"00010","removed":[null,null,null,null,1],"w":[4],"q":[2,3],"p":[],"t":0,"score":0}'

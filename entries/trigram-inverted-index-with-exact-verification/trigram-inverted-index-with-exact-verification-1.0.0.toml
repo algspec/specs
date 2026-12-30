@@ -1,0 +1,455 @@
+[spec]
+format = "1.1"
+format_url = "https://algspec.org/formats/1.1/"
+id = "trigram-inverted-index-with-exact-verification"
+version = "1.0.0"
+canonical_url = "https://algspec.org/specs/trigram-inverted-index-with-exact-verification-1.0.0.toml"
+title = "Trigram Inverted Index with Exact Verification"
+summary = "Find literal substrings in a mutable collection. Intersect document lists for distinct three-scalar windows, starting with the shortest list. Check the full query in each surviving document to eliminate matches caused by gaps, repetitions or field boundaries."
+status = "draft"
+language = "en"
+updated = "2026-12-30"
+authors = ["AlgSpec contributors"]
+license = "CC0-1.0"
+origin = "A literal-search specialization of trigram filtering followed by full matching, as described by Russ Cox. This entry defines its own Unicode profiles, field semantics, update protocol and ordered results."
+
+[classification]
+kind = "data-structure"
+domains = ["information-retrieval", "text-processing", "software-engineering"]
+tasks = ["substring-search", "document-retrieval", "index-maintenance"]
+techniques = ["inverted-index", "trigrams", "posting-list-intersection", "exact-verification"]
+inputs = ["unicode-text", "document-collection"]
+access = ["in-memory", "random-access", "sequential"]
+execution = ["serial"]
+properties = ["deterministic", "exact", "mutable", "online"]
+aliases = ["Trigram index", "3-gram inverted index", "Trigram substring search"]
+tags = ["literal-search", "code-search", "full-text-search"]
+resources = ["latency", "memory", "storage", "bandwidth"]
+maturity = "established"
+
+[assessment]
+applications = [
+  "Search identifiers, punctuation and partial paths across source files without tokenizing a programming language.",
+  "Search chat histories with one ID per exchange and separate request and response fields. A selective query reads only surviving exchanges.",
+  "Find error fragments across log records when repeated searches justify building an index."
+]
+avoid = [
+  "Scan directly for a small collection queried only once or mostly with one- and two-scalar patterns.",
+  "Prefer a token index for stemming, ranked word retrieval or linguistic phrase semantics.",
+  "Measure update cost before indexing high-entropy streams with nearly one distinct trigram per position."
+]
+strengths = ["Literal punctuation, whitespace and overlaps are searchable.", "Rare windows eliminate documents before opening their text.", "One posting per document and trigram bounds the impact of repetitions."]
+drawbacks = ["Common trigrams may eliminate almost nothing.", "Verification requires access to the matching revision of the text.", "Changing a document can affect thousands of independent lists."]
+implementation = "moderate"
+difficulty_reason = "The intersection is straightforward. The difficult parts are preserving the same Unicode transformation on every path, maintaining atomic document and posting updates and preventing matches across fields."
+failure_modes = ["A missing posting silently hides a true match.", "Returning the intersection directly admits separated or reordered windows.", "Reusing a document ID with stale text can return an obsolete result.", "Chunking a field without carrying its last two transformed scalars loses boundary windows."]
+supersession = "none-known"
+selection_advice = "Record candidate fraction, posting bytes read, text bytes fetched and update cost for the actual query mix. Compare against scanning the same transformed fields. A small candidate count can still imply substantial I/O if the surviving documents are large."
+portability = "Iterate Unicode scalar values. A supplementary character occupies one scalar even in a runtime that exposes two UTF-16 code units."
+
+[[relations]]
+kind = "alternative"
+target = "Brute-force document scan"
+reason = "A scan avoids postings and maintenance. It becomes competitive when most documents survive or when a sequential read is much cheaper than scattered verification."
+
+[[relations]]
+kind = "uses"
+target = "Knuth–Morris–Pratt string matching"
+reason = "A reusable prefix table gives linear worst-case verification across independent fields."
+
+[contract]
+inputs = "Start with an empty index. insert(id,fields) and replace(id,fields) take a nonnegative signed 64-bit integer ID and a finite ordered array of text fields. delete(id) takes an ID. search(query) takes literal text. Accept scalar strings or strictly decoded UTF-8. Select one text profile at index creation."
+outputs = "Mutations return ok. Search returns a fresh array of matching live IDs, each once, in increasing numeric order. There is no scoring, tokenization, wildcard syntax or offset output."
+preconditions = ["Serialize calls. Keep input buffers readable and unchanged until the call finishes.", "Use the same profile and Unicode data for all reads and writes to an index."]
+postconditions = ["A successful search returns exactly the IDs with at least one transformed field containing the entire nonempty transformed query contiguously.", "Insertion creates a new document, replacement supersedes all its fields and deletion removes it from every posting. Other documents are unchanged.", "The index owns its transformed text and metadata. It retains no borrowed input buffers. Search does not mutate the index."]
+errors = [
+  "invalid-argument for an invalid ID, profile or argument type. invalid-text for malformed UTF-8 or unpaired surrogates. Validate all supplied text before changing state.",
+  "duplicate-id for insertion of a live ID. missing-id for replacement or deletion of an absent ID. empty-query for zero transformed scalars.",
+  "resource-limit for checked size overflow or allocation failure. index-inconsistent for detected posting corruption, unavailable candidate text or a revision mismatch. Return no partial answer and leave the prior committed state intact on failure.",
+  "Validate argument shapes, then text, then operation-specific conditions. If multiple errors occur in one phase, any applicable error is permitted."
+]
+edge_cases = ["An empty collection returns [] for a valid query. A document with no fields or only empty fields matches no valid query.", "One- and two-scalar queries scan all live documents. Measure length after transformation.", "Repeated and overlapping occurrences yield one result per ID. A deleted ID may be inserted again.", "Preserve embedded NUL, line endings, spaces and punctuation. No match may span fields or documents."]
+freedom = ["Choose equivalent exact matchers, dictionaries and posting representations. Preserve full trigram identity, numeric ID ordering and field boundaries.", "Optional positions and lossless compression may accelerate processing without changing answers."]
+
+[[parameters]]
+id = "profile"
+type = "choice"
+choices = ["literal", "nfc", "folded"]
+default = "literal"
+meaning = "literal preserves all scalars and case. nfc applies Unicode 16.0.0 NFC with case preserved. folded applies NFC, full default Unicode 16.0.0 case folding, then NFC again."
+guidance = "Use literal for source fidelity. Use folded for locale-independent caseless search. Rebuild from original fields to change profiles or Unicode versions. Retain originals externally if needed."
+
+[method]
+state = """
+D is an ordered map from live ID to an immutable array of transformed fields
+and its sorted distinct trigram set. P maps a triple of scalars to a nonempty,
+strictly increasing posting list of live IDs with its exact cardinality.
+Both maps start empty. The reference uses balanced search trees with ordered
+iterators for maps, sets and lists. Maintain the profile with the index.
+"""
+steps = """
+1. Transform each complete field independently and the query by the same T.
+   For folded, use CaseFolding.txt mappings C and F, identity otherwise.
+   Ignore simple-only and Turkic alternatives. Do not trim, strip marks,
+   collapse spaces or add boundary symbols. Match in transformed scalar space:
+   an expansion may match in part. Never normalize across field boundaries.
+2. For a transformed field s of length L, emit (s[i],s[i+1],s[i+2]) for
+   0 <= i < L-2, with no iterations if L < 3. Advance by one. Union these
+   windows across fields into A for a document. For the query form set Q
+   the same way. Compare all three scalars, resolving any hash collisions.
+3. Insert requires an absent ID. Replace and delete require a present ID.
+   Let O be its stored old set or the empty set for insertion. Let A be
+   the new set or empty for deletion. Merge the two sorted sets. Remove
+   the ID from every list in O minus A and drop any resulting empty list.
+   Insert the ID in sorted order in every list in A minus O, creating
+   lists as required. Update affected cardinalities. Leave memberships in
+   the intersection unchanged. If positions are stored, refresh those for
+   retained trigrams too. Always install the new text on replacement,
+   even when O equals A. On deletion remove the record from D.
+4. Stage all changes in a private transaction, for example by copying only
+   modified tree paths. Publish D and P together with a single state swap.
+   Abort by discarding staged changes. A missing expected membership or
+   duplicate new membership signals index-inconsistent. Build a collection
+   by repeated insertion of unique IDs. For a rebuild construct a fresh
+   index from authoritative fields and publish only after completion.
+5. Search transforms the query to q. Reject length zero. For length under
+   three enumerate D in order and proceed to step 7. Otherwise retrieve
+   the cardinality and list handle for every member of Q. If any is absent
+   return []. Sort handles by ascending cardinality, breaking ties by
+   lexicographic scalar triple. Start with a copy of the shortest list.
+6. Intersect the current sorted candidates with each remaining list.
+   Compare the two current IDs. On equality emit once and advance both.
+   Otherwise advance the smaller. Stop at either end. Replace candidates
+   with the emitted list and return [] immediately if it is empty.
+7. Verify each survivor against its committed transformed fields in order.
+   Build a prefix array pi once for q: pi[0]=0. For i=1 through len(q)-1,
+   start j=pi[i-1]. While j>0 and q[i] differs from q[j], set j=pi[j-1].
+   Increment j if q[i]=q[j], then store pi[i]=j.
+   For each field reset j=0. For each scalar a, while j>0 and a differs
+   from q[j], set j=pi[j-1]. If a=q[j], increment j. At j=len(q) emit
+   the ID once and proceed directly to the next document. Return the
+   accumulated IDs in candidate order. A missing candidate record is an
+   error, never a negative match.
+"""
+correctness = """
+For every trigram, the old and new membership difference updates exactly the
+affected ID. Atomic publication makes each search see matching text and lists.
+A contiguous occurrence contains every query window in its own field, hence
+its ID belongs to every required posting. Deduplication loses no necessary
+membership. Each merge discards only IDs that cannot occur in the other sorted
+suffix. Induction gives exactly the intersection. Membership alone loses order,
+multiplicity, distance and field identity. Verification retains the longest
+query prefix that is a suffix of the current field prefix, falling back to
+shorter proper borders after mismatches. Reaching the query length proves a
+contiguous occurrence. Resetting at each field prevents boundary matches.
+Short queries visit every document. All loops consume finite input or strictly
+decrease the fallback length. Filtering ordered unique IDs preserves both properties.
+"""
+pitfalls = [
+  "Treat a missing list as proof of absence only in a complete, consistent index. Verification cannot recover omitted IDs. Audit against regenerated postings and rebuild on divergence.",
+  "Do not use a zero byte or newline as an artificial field separator. Either can occur in user text.",
+  "Form windows after normalization and folding. Normalizing arbitrary byte chunks independently can change the result.",
+  "Preserve query offsets separately for positional tests. A distinct set alone cannot express repeated occurrences."
+]
+optimizations = [
+  "For compressed lists partition sorted IDs into blocks of up to 128. Store count, absolute first ID, last ID and a byte offset, then encode each positive adjacent gap as unsigned base-128 digits, least significant first with bit 7 set on nonfinal bytes. Use checked additions. Reject truncation, overflow, nonpositive gaps, mismatched counts or endpoints and nonincreasing block boundaries. Rewrite affected blocks on updates, splitting or merging as needed.",
+  "When candidates are sparse, skip blocks whose last ID is below the next candidate. Gallop or binary-search block endpoints for skewed list sizes, then merge locally.",
+  "Optional positional postings record every (field ordinal, transformed scalar offset) per ID and triple. For each query window at offset i, shift its positions by -i, dropping negative starts. Intersect (field,start) pairs across all offsets, including repeated windows. Reject only when no common pair survives. Verify the complete query before returning an ID.",
+  "For a single conversation, intersect candidates with its live ID set before text verification. For a global query omit that restriction. Apply any scope restriction to short-query scans as well."
+]
+example = """
+Query abcd requires abc and bcd. Documents 1=[abcd], 2=[abc--bcd],
+3=[abc,bcd] and 4=[abc] give P(abc)=[1,2,3,4] and P(bcd)=[1,2,3].
+Start with bcd. All three IDs survive intersection. Verification rejects
+2 because of the gap and 3 because the windows occur in different fields.
+Only 1 is returned. Likewise aaa alone cannot establish a match for aaaa.
+"""
+
+[[invariants]]
+id = "text"
+statement = "Every live document stores the selected transformation of each field independently and precisely the union of its within-field trigram sets."
+when = "At initialization and every public operation boundary."
+
+[[invariants]]
+id = "postings"
+statement = "For each triple t, P(t) contains exactly the live IDs whose stored set contains t, once each in increasing order. Counts equal lengths and empty lists have no dictionary entry."
+when = "In every published state, including after failed writes."
+
+[[invariants]]
+id = "candidates"
+statement = "After each intersection the candidate sequence equals the intersection of processed postings and contains every true answer. Before short-query verification it consists of all live IDs."
+when = "After candidate initialization and each completed merge."
+
+[[invariants]]
+id = "verified"
+statement = "Among documents already verified, the output consists exactly of IDs with a complete within-field match, in increasing order."
+when = "After verifying each candidate."
+
+[[operations]]
+id = "insert"
+behavior = "Create a new record and all its memberships using steps 1 through 4."
+invariants = ["text", "postings"]
+
+[[operations]]
+id = "replace"
+behavior = "Atomically exchange all fields and apply membership differences using steps 1 through 4."
+invariants = ["text", "postings"]
+
+[[operations]]
+id = "delete"
+behavior = "Remove a live record and all its memberships using steps 3 and 4."
+invariants = ["text", "postings"]
+
+[[operations]]
+id = "search"
+behavior = "Transform, filter and verify using steps 1, 2 and 5 through 7."
+invariants = ["text", "postings", "candidates", "verified"]
+
+[complexity]
+symbols = [
+  "N = number of live documents",
+  "V = number of distinct indexed triples",
+  "P = total document-trigram memberships",
+  "S = total transformed scalars plus field and document counts",
+  "L = new document transformed scalar count plus number of fields",
+  "U = number of distinct triples in a new document",
+  "R = number of distinct triples in the old document",
+  "D = number of changed memberships for a replacement",
+  "H = 1 + log2(2+N) + log2(2+V+U), taking U=0 outside writes",
+  "A = cost of validating and transforming the supplied text, including input traversal",
+  "W = peak transformation workspace excluding its result",
+  "m = transformed query length",
+  "k = number of distinct query windows",
+  "r = shortest required list length or zero for missing lists and short queries",
+  "B = total posting IDs and intermediate candidate IDs visited during filtering",
+  "c = number of documents sent to verification",
+  "F = transformed scalars and field headers examined by verification",
+  "z = result count"
+]
+model = "Balanced ordered trees with constant-size scalar and ID comparisons, cached list counts and linear ordered traversal. Immutable text buffers have constant-time handle release with deferred bulk reclamation. Charge Unicode work separately. Bounds exclude optional positions, compression and external I/O."
+space = "Committed storage O(1+S+P+V), including reverse sets and postings. Updates additionally retain staged text and copied tree paths until commit. Search holds the transformed query, its set and prefix table, two candidate buffers and the result."
+reason = "Each new window needs a set insertion. Sorted set differences take linear time in the two set sizes. A membership change touches dictionary and posting tree paths. Each merge advances at least one iterator per comparison, so B is O(k*N). Prefix matching is linear in examined text. Ordered short-query scans avoid per-ID tree lookup."
+
+[[costs]]
+operation = "insert"
+worst = "O(A + L log(2+U) + (U+1)H)"
+typical = "The distinct count determines the number of posting updates, even for long repetitive fields."
+auxiliary = "O(W + L + (U+1)H) including staged state."
+
+[[costs]]
+operation = "replace"
+worst = "O(A + L log(2+U) + R + (D+1)H)"
+typical = "Small edits still transform the new fields and merge both sets. Only changed memberships incur posting writes."
+auxiliary = "O(W + L + (D+1)H) with streaming set differences."
+
+[[costs]]
+operation = "delete"
+worst = "O((R+1)H)"
+typical = "The reverse set removes the need to read the original text or scan unrelated postings."
+auxiliary = "O((R+1)H) staged tree nodes."
+
+[[costs]]
+operation = "search"
+worst = "O(A + 1 + m log(2+k) + k log(2+V) + B + c log(2+N) + F + z)"
+typical = "Rare windows bound c by r. A missing list avoids all verification. For m below three the ordered scan takes O(A+1+m+N+F+z)."
+auxiliary = "O(1+W+m+k+r+z) including results. Short scans stream the document map."
+io = "With external text, fetch only candidate records. Scattered reads can cost more than sequentially scanning the corpus."
+
+[[performance]]
+id = "archive-ingest"
+operation = "insert"
+basis = "analytical"
+workload = "100000 support exchanges, each with two 1024-scalar ASCII fields and 1200 distinct within-document trigrams. Insert in increasing ID order."
+environment = "Single CPU thread, memory-resident index, literal profile. For a storage baseline use compact arrays of eight-byte IDs without positions."
+expectation = "Generate 2044 windows per exchange and create 120 million memberships. Even compact uncompressed posting IDs alone take 960 MB decimal, versus 204.8 MB of original ASCII text."
+bottlenecks = ["Per-document set construction", "Posting updates", "Allocation and cache misses"]
+sensitivity = "Repeated boilerplate reduces membership count. Nearly unique windows increase it toward 2044 per exchange."
+comparison = "A scan-only store writes the original text and document directory without any of these posting IDs."
+evidence = "Two fields contribute 2*(1024-2) windows. Multiply 100000 by 1200 memberships and eight bytes."
+limitations = "Illustrative workload. The compact baseline excludes reverse sets, dictionary, text, tree nodes and spare capacity. Gap encoding changes the byte count."
+
+[[observations]]
+scenario = "archive-ingest"
+metric = "storage"
+unit = "bytes"
+statistic = "single"
+value = 960000000
+scope = "Uncompressed eight-byte posting IDs only for the hypothetical 100000-exchange collection."
+
+[[performance]]
+id = "edit-message"
+operation = "replace"
+basis = "analytical"
+workload = "Change one interior ASCII character in a 2048-character exchange among 100000 documents, literal mode, no positions."
+environment = "One CPU core, resident text and ordered posting trees."
+expectation = "At most three old windows disappear and three new windows appear, giving at most six membership changes. Reconstructing the document set can dominate the edit."
+bottlenecks = ["Retokenizing the complete field", "Merging old and new sets"]
+sensitivity = "Repeated windows can reduce writes to zero. Replacing a whole field or normalizing combining sequences invalidates the six-change bound."
+comparison = "Scan-only storage can replace the text without reconstructing a set. Rebuilding all postings for this ID would touch unchanged lists."
+evidence = "A scalar at position i belongs only to windows starting at i-2, i-1 and i."
+limitations = "Assumes a single substitution without length change in literal mode."
+
+[[performance]]
+id = "delete-exchange"
+operation = "delete"
+basis = "judgment"
+workload = "Delete one exchange with 1200 distinct trigrams from a 100000-exchange archive, then delete the other 99 exchanges of the same conversation individually."
+environment = "Single CPU thread, resident reverse sets and separately allocated posting trees."
+expectation = "The first deletion touches 1200 lists. Deleting the conversation repeats this work across its IDs. Shared boilerplate may keep some tree paths hot."
+bottlenecks = ["Scattered writes", "Tree path copying", "Reclamation"]
+sensitivity = "Compressed blocks can require decoding and rewriting many neighbors per deletion. Batch changes by trigram when a transaction covers several IDs."
+comparison = "A scan-only store can remove a directory entry without updating any posting lists."
+evidence = "The reverse set enumerates exactly one removal per distinct document trigram."
+limitations = "No storage-device or persistence costs are modeled. The base API guarantees atomicity per ID only."
+
+[[performance]]
+id = "selective-code-query"
+operation = "search"
+basis = "analytical"
+workload = "Search 50000 ASCII source files of 8192 bytes each for a 12-character identifier with ten distinct trigrams. The rarest list has 40 IDs and eight files survive all merges."
+environment = "One core, warm posting dictionary, separately accessible file buffers, literal mode. Count complete candidate file bytes for both strategies."
+expectation = "Verification has at most 65536 bytes of candidate contents versus 409600000 bytes in a full traversal. After the first list, at most 40 candidates remain at any step."
+bottlenecks = ["Traversing long common lists", "Scattered file reads", "Posting decompression"]
+sensitivity = "Block skips help when rare IDs are far apart. A single large surviving generated file can dominate verification."
+comparison = "Brute-force search considers all 50000 files. The indexed candidate corpus is 1/6250 as large by bytes. This is a volume ratio, not a speedup."
+evidence = "Eight times 8192 bytes versus 50000 times 8192. The candidate count never increases during intersection."
+limitations = "Hypothetical cardinalities. Excludes posting traffic and early exits in either matcher."
+
+[[performance]]
+id = "common-or-short"
+operation = "search"
+basis = "judgment"
+workload = "Search 100000 resident 2 KiB ASCII messages for the two-scalar query id and separately for the three-scalar query the present in 90000 messages."
+environment = "One CPU core, literal profile, ordered document traversal and cached postings."
+expectation = "The short query visits all records. The three-scalar query still verifies 90% of them. A direct scan can be faster when sequential traversal avoids thousands of tree lookups."
+bottlenecks = ["Document traversal", "Result materialization", "Candidate indirection"]
+sensitivity = "Adding a rare adjacent window can sharply reduce verification. Frequent early matches shorten scans in both approaches."
+comparison = "The two-scalar path is the same exact scan as the baseline. For the common triple the index saves only 10000 document visits."
+evidence = "There are no windows for id and only one posting list for the query the."
+limitations = "Illustrative message frequencies. Timing depends on match positions and memory layout."
+
+[[checks]]
+id = "examples"
+kind = "example"
+operations = ["insert", "replace", "delete", "search"]
+procedure = "Start empty with the specified profile or literal by default. Load each [id,fields] in docs by insertion. Run ops in order, with operation name first and arguments following. Compare the array of operation results, excluding setup. For error cases only the final call fails and must preserve its input state."
+acceptance = "Every result, including order, and every error category matches exactly. Recompute the posting invariant after each mutation."
+cases = ["boundaries", "multiplicity", "short", "unicode", "fold", "literal", "same-set", "lifecycle", "empty", "duplicate", "missing-replace", "missing-delete"]
+
+[[checks]]
+id = "scan-oracle"
+kind = "differential"
+operations = ["insert", "replace", "delete", "search"]
+procedure = "Generate all binary strings of lengths 0 through 6 over a,b in length then lexical order. Insert each as a single field with its zero-based ordinal ID. Query all nonempty generated strings. Replace each even ID with two fields split at floor(length/2). Query again. Delete each ID divisible by three and repeat. Compare with a direct contiguous scan of every field, independent of P."
+acceptance = "Identical ordered IDs for every query at all three stages. No true hit is lost before verification. Recomputed lists and reverse sets equal the stored state."
+invariants = ["text", "postings", "candidates", "verified"]
+
+[[checks]]
+id = "atomicity"
+kind = "recovery"
+operations = ["insert", "replace", "delete", "search"]
+procedure = "Start with 1=[banana] and 2=[band]. Independently attempt insert(3,[bandana]), replace(1,[cabin]) and delete(2). On fresh copies inject an allocation failure at each staging allocation. Compare the complete old state and searches for ana, ban, and, cab and in. Retry without failure. Separately supply the invalid UTF-8 byte pair C0 AF as a query and as a replacement field."
+acceptance = "Failed staging returns resource-limit with unchanged mappings and lists. Invalid byte input returns invalid-text without mutation. Every successful retry agrees with a fresh build."
+invariants = ["text", "postings"]
+
+[[checks]]
+id = "optional-storage"
+kind = "differential"
+operations = ["insert", "replace", "delete", "search"]
+procedure = "For supported options repeat scan-oracle with positions and compression. Also insert 260 IDs 0 through 259 with field aaaaa, plus ID 9223372036854775807 with field aaa. Delete IDs 127 and 128. Replace ID 129 with aaa. Compare aaa and aaaa searches to a field scan. Truncate the last encoded gap of an accessed block mid-varint."
+acceptance = "All intact variants agree with the scan, including repeated positions and the largest ID. Access to the malformed gap signals index-inconsistent without partial output."
+
+[[sources]]
+id = "cox"
+kind = "article"
+title = "Regular Expression Matching with a Trigram Index"
+authors = ["Russ Cox"]
+year = 2012
+locator = "https://swtch.com/~rsc/regexp/regexp4.html"
+note = "Trigram-based candidate filtering and full matching in code search. This profile uses scalar windows and literal queries."
+
+[[sources]]
+id = "unicode"
+kind = "standard"
+title = "The Unicode Standard, Version 16.0.0"
+locator = "https://www.unicode.org/versions/Unicode16.0.0/core-spec/chapter-3/"
+note = "Scalar values, normalization forms and default case folding. Use the matching Unicode 16.0.0 character data."
+
+[[sources]]
+id = "fold-data"
+kind = "dataset"
+title = "Unicode 16.0.0 CaseFolding.txt"
+locator = "https://www.unicode.org/Public/16.0.0/ucd/CaseFolding.txt"
+note = "Full default mappings for the folded profile."
+
+[[cases]]
+id = "boundaries"
+operation = "search"
+input = '{"docs":[[4,["abc"]],[3,["abc","bcd"]],[2,["abc--bcd"]],[1,["abcd"]]],"ops":[["search","abcd"],["search","abc"],["search","xyz"]],"profile":"literal"}'
+expected = '[[1],[1,2,3,4],[]]'
+
+[[cases]]
+id = "multiplicity"
+operation = "search"
+input = '{"docs":[[5,["aaa"]],[2,["aaaaa"]],[0,["aa","aa"]]],"ops":[["search","aaaa"],["search","aaa"],["search","aaaaaa"]],"profile":"literal"}'
+expected = '[[2],[2,5],[]]'
+
+[[cases]]
+id = "short"
+operation = "search"
+input = '{"docs":[[2,[]],[3,[""]],[9,["🍏a\u0000b"]],[1,["a","b"]]],"ops":[["search","🍏"],["search","🍏a"],["search","a\u0000b"],["search","ab"],["search","a"]],"profile":"literal"}'
+expected = '[[9],[9],[9],[],[1,9]]'
+
+[[cases]]
+id = "unicode"
+operation = "search"
+input = '{"docs":[[7,["Café"]],[1,["CAFÉ"]]],"ops":[["search","Café"],["search","fé"],["search","café"]],"profile":"nfc"}'
+expected = '[[7],[7],[]]'
+
+[[cases]]
+id = "fold"
+operation = "search"
+input = '{"docs":[[9,["Straße"]],[3,["STRASSE"]],[1,["aß"]]],"ops":[["search","STRASSE"],["search","ass"],["search","aß"]],"profile":"folded"}'
+expected = '[[3,9],[1,3,9],[1,3,9]]'
+
+[[cases]]
+id = "literal"
+operation = "search"
+input = '{"docs":[[7,["Café"]],[1,["CAFÉ"]]],"ops":[["search","Café"],["search","Cafe"],["search","CAFÉ"]],"profile":"literal"}'
+expected = '[[],[7],[1]]'
+
+[[cases]]
+id = "same-set"
+operation = "search"
+input = '{"docs":[[1,["aaaa"]]],"ops":[["search","aaaa"],["replace",1,["aaa"]],["search","aaaa"],["search","aaa"]],"profile":"literal"}'
+expected = '[[1],"ok",[],[1]]'
+
+[[cases]]
+id = "lifecycle"
+operation = "search"
+input = '{"docs":[],"ops":[["insert",7,["banana"]],["insert",1,["band"]],["search","ban"],["replace",7,["cab"]],["search","ban"],["search","cab"],["delete",1],["search","ban"],["insert",1,["cab"]],["search","cab"]],"profile":"literal"}'
+expected = '["ok","ok",[1,7],"ok",[1],[7],"ok",[],"ok",[1,7]]'
+
+[[cases]]
+id = "empty"
+operation = "search"
+input = '{"docs":[],"ops":[["search",""]],"profile":"literal"}'
+error = "empty-query"
+
+[[cases]]
+id = "duplicate"
+operation = "insert"
+input = '{"docs":[[1,["old"]]],"ops":[["insert",1,["new"]]],"profile":"literal"}'
+error = "duplicate-id"
+
+[[cases]]
+id = "missing-replace"
+operation = "replace"
+input = '{"docs":[],"ops":[["replace",2,[]]],"profile":"literal"}'
+error = "missing-id"
+
+[[cases]]
+id = "missing-delete"
+operation = "delete"
+input = '{"docs":[],"ops":[["delete",2]],"profile":"literal"}'
+error = "missing-id"
