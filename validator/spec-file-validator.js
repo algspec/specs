@@ -42,9 +42,11 @@ import {
 } from "./toml-rules.js";
 
 const EXPECTED_FORMATS = {
+  "1.0": null,
   "1.1": "https://algspec.org/formats/1.1/",
   "1.2": "https://algspec.org/formats/1.2/",
 };
+const LEGACY_10_FORMAT_URL = "https://algspec.org/formats/1.0/";
 const CANONICAL_PREFIX = "https://algspec.org/specs/";
 const MAX_LONG = 9223372036854775807n;
 const MIN_LONG = -9223372036854775808n;
@@ -381,7 +383,8 @@ function validate(fullPath, collectionRoot, findings, forPublication) {
   const rawSpec = isTomlTable(root.spec) ? root.spec : null;
   const rawFormat =
     rawSpec !== null && Object.hasOwn(rawSpec, "format") ? rawSpec.format : null;
-  const edition = rawFormat === "1.1" ? "1.1" : "1.2";
+  const edition =
+    rawFormat === "1.0" ? "1.0" : rawFormat === "1.1" ? "1.1" : "1.2";
   checkKeys(
     root,
     "",
@@ -452,7 +455,15 @@ function validate(fullPath, collectionRoot, findings, forPublication) {
 function validateSpec(root, file, fileName, findings, forPublication, edition) {
   const spec = tableValue(root, "spec", "", findings, file, true);
   if (spec === null) return null;
-  checkKeys(spec, "spec", findings, file, specKeys, specRequired);
+  const editionSpecKeys =
+    edition === "1.0"
+      ? specKeys.filter((key) => key !== "format_url" && key !== "canonical_url")
+      : specKeys;
+  const editionSpecRequired =
+    edition === "1.0"
+      ? specRequired.filter((key) => key !== "format_url")
+      : specRequired;
+  checkKeys(spec, "spec", findings, file, editionSpecKeys, editionSpecRequired);
 
   const expectedFormatUrl = EXPECTED_FORMATS[edition];
   const format = stringValue(spec, "format", "spec", findings, file, true, true);
@@ -462,15 +473,18 @@ function validateSpec(root, file, fileName, findings, forPublication, edition) {
       actual: format,
     });
   }
-  const formatUrl = stringValue(spec, "format_url", "spec", findings, file, true, true);
-  if (formatUrl !== null && formatUrl !== expectedFormatUrl) {
-    findings.error(
-      "invalid-format-url",
-      file,
-      "spec/format_url",
-      `format_url must use the exact ${edition} reference URL.`,
-      { expected: expectedFormatUrl, actual: formatUrl },
-    );
+  let formatUrl = edition === "1.0" ? LEGACY_10_FORMAT_URL : null;
+  if (edition !== "1.0") {
+    formatUrl = stringValue(spec, "format_url", "spec", findings, file, true, true);
+    if (formatUrl !== null && formatUrl !== expectedFormatUrl) {
+      findings.error(
+        "invalid-format-url",
+        file,
+        "spec/format_url",
+        `format_url must use the exact ${edition} reference URL.`,
+        { expected: expectedFormatUrl, actual: formatUrl },
+      );
+    }
   }
   const id = stringValue(spec, "id", "spec", findings, file, true, true);
   if (id !== null && !isId(id)) {
@@ -546,10 +560,10 @@ function validateSpec(root, file, fileName, findings, forPublication, edition) {
   }
 
   let canonical = null;
-  if (Object.hasOwn(spec, "canonical_url")) {
+  if (edition !== "1.0" && Object.hasOwn(spec, "canonical_url")) {
     canonical = stringValue(spec, "canonical_url", "spec", findings, file, false, true);
   }
-  if (id !== null && version !== null) {
+  if (edition !== "1.0" && id !== null && version !== null) {
     const expectedName = `${id}-${version}.toml`;
     const expectedUrl = CANONICAL_PREFIX + expectedName;
     if (canonical === null && status !== null && status !== "draft") {
@@ -599,6 +613,16 @@ function validateSpec(root, file, fileName, findings, forPublication, edition) {
         );
       }
     }
+  }
+  if (edition === "1.0" && id !== null && fileName !== `${id}.toml`) {
+    findings.warning(
+      "legacy-filename-note",
+      file,
+      "spec/id",
+      "Format 1.0 recommended the unversioned <id>.toml filename; content remains valid.",
+      `${id}.toml`,
+      fileName,
+    );
   }
   if (
     id === null ||

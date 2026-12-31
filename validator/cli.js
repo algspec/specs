@@ -7,12 +7,14 @@ import { join, resolve } from "node:path";
 import { CatalogValidator } from "./catalog-validator.js";
 import { Findings } from "./diagnostics.js";
 import { Inventory } from "./inventory.js";
+import { buildDiscoveryModel, buildDiscoveryReports, loadOverlays } from "./discovery.js";
 import { compareOrdinal } from "./ordering.js";
 import { SnapshotExporter } from "./snapshot-exporter.js";
 import { SpecFileValidator } from "./spec-file-validator.js";
+import { loadTaxonomy } from "./taxonomy.js";
 
 const USAGE =
-  "Usage: algspec-validator validate [collection] [--snapshot <dir>] [--inventory <file>] [--bootstrap-inventory <file>] [--specs-sha <sha>] [--json]";
+  "Usage: algspec-validator validate [collection] [--snapshot <dir>] [--inventory <file>] [--bootstrap-inventory <file>] [--specs-sha <sha>] [--website-sha <sha>] [--json]";
 
 function parseOptions(args) {
   const result = {
@@ -22,6 +24,7 @@ function parseOptions(args) {
     inventoryPath: null,
     bootstrapInventoryPath: null,
     specsSha: null,
+    websiteSha: null,
     json: false,
     showHelp: false,
   };
@@ -58,6 +61,10 @@ function parseOptions(args) {
       const value = takeNext();
       if (value === null) return null;
       result.specsSha = value;
+    } else if (argument === "--website-sha") {
+      const value = takeNext();
+      if (value === null) return null;
+      result.websiteSha = value;
     } else if (argument === "--json") {
       result.json = true;
     } else if (argument === "--help" || argument === "-h") {
@@ -172,13 +179,76 @@ function run(args) {
     }
   }
 
+  const taxonomy = loadTaxonomy(options.collection, findings);
+  const overlays = loadOverlays(options.collection, releases, taxonomy, findings);
   const decisions = CatalogValidator.validate(
     options.collection,
     releases,
     findings,
     publicationMode,
+    taxonomy,
+    overlays,
   );
   const specsCommit = options.specsSha ?? resolveGitCommit(options.collection);
+  const model = buildDiscoveryModel(releases, decisions, taxonomy, overlays);
+  const reports = buildDiscoveryReports(releases, decisions, taxonomy, model);
+
+  for (const id of reports.methodsWithoutLinks) {
+    findings.warning(
+      "method-without-links",
+      "catalog",
+      id,
+      `Recommended method '${id}' has no resolved incoming or outgoing relationship links.`,
+    );
+  }
+  for (const item of reports.unlinkedProseMatches) {
+    findings.warning(
+      "unlinked-prose-match",
+      "catalog",
+      String(item.source),
+      `Possible unlinked match for '${String(item.targetName)}' on '${String(item.source)}@${String(item.sourceVersion)}'.`,
+    );
+  }
+  for (const item of reports.stalePins) {
+    findings.warning(
+      "stale-pin",
+      "catalog",
+      String(item.source),
+      `Pinned relation from '${String(item.source)}@${String(item.sourceVersion)}' targets ${String(item.target)}@${String(item.pinnedVersion)} while ${String(item.recommendedVersion)} is recommended.`,
+    );
+  }
+  for (const item of reports.withdrawnTargets) {
+    findings.warning(
+      "withdrawn-target",
+      "catalog",
+      String(item.source),
+      `Relation from '${String(item.source)}@${String(item.sourceVersion)}' targets withdrawn release ${String(item.target)}@${String(item.targetVersion)}.`,
+    );
+  }
+  for (const item of reports.uncertainAliases) {
+    findings.warning(
+      "ambiguous-alias",
+      "catalog",
+      String(item.term),
+      `Alias '${String(item.term)}' matches more than one method: ${(item.ids ?? []).join(", ")}.`,
+    );
+  }
+  for (const item of reports.contradictoryAdvice) {
+    findings.warning(
+      "contradictory-capability-claim",
+      "catalog",
+      String(item.source),
+      `Capability '${String(item.affirmative)}' conflicts with '${String(item.prerequisite)} = false' on '${String(item.source)}@${String(item.sourceVersion)}'.`,
+    );
+  }
+  for (const item of reports.duplicateVocabularyProposals) {
+    findings.warning(
+      "duplicate-vocabulary-label",
+      "taxonomy/terms.json",
+      String(item.dimension),
+      `Duplicate ${String(item.dimension)} label '${String(item.label)}' across ${(item.keys ?? []).join(", ")}.`,
+    );
+  }
 
   const inventoryPath =
     options.inventoryPath ??
@@ -203,7 +273,11 @@ function run(args) {
   }
 
   if (options.snapshotDirectory !== null) {
-    const snapshot = SnapshotExporter.build(releases, decisions, specsCommit);
+    const snapshot = SnapshotExporter.build(releases, decisions, specsCommit, {
+      taxonomy,
+      discovery: { ...model, reports },
+      websiteCommit: options.websiteSha ?? "unknown",
+    });
     SnapshotExporter.write(options.snapshotDirectory, snapshot);
     console.error(
       `Wrote snapshot: ${resolve(join(options.snapshotDirectory, "snapshot.json"))}`,

@@ -1,0 +1,70 @@
+name: Suggest a connection
+description: Propose a typed relationship between two methods or correct a missing reverse link.
+title: "[connection] "
+labels: ["type: connection", "status: triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Do not include credentials, customer data, private source or anything you cannot publish.
+        A connection is a reviewed PATCH to a new release file; published release bytes are never edited. Prose matches are suggestions only and require confirmation of the permanent ID.
+        Paste the locally assembled request body below.
+  - type: input
+    id: algorithm-id
+    attributes:
+      label: Declaring algorithm ID
+      placeholder: bloom-filter
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Exact source version
+      placeholder: 1.0.1
+    validations:
+      required: true
+  - type: dropdown
+    id: kind
+    attributes:
+      label: Relationship kind
+      options:
+        - alternative
+        - variant-of
+        - supersedes
+        - superseded-by
+        - component-of
+        - uses
+        - complements
+        - derived-from
+        - specialization-of
+        - generalization-of
+        - compared-with
+        - inspired-by
+    validations:
+      required: true
+  - type: input
+    id: target
+    attributes:
+      label: Proposed target name or permanent ID
+    validations:
+      required: true
+  - type: textarea
+    id: reason
+    attributes:
+      label: Reason and technical tradeoff
+      description: Explain the distinction and why this kind is the most informative. Include workload, metric and citation for compared-with.
+    validations:
+      required: true
+  - type: textarea
+    id: conditions
+    attributes:
+      label: Applicable conditions or exceptions
+      description: Required for supersedes and superseded-by; optional otherwise.
+  - type: dropdown
+    id: public-confirmation
+    attributes:
+      label: Public-content confirmation
+      options:
+        - I confirm this report contains no secrets, customer data or private source
+    validations:
+      required: true

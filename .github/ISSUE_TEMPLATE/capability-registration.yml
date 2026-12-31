@@ -1,0 +1,50 @@
+name: Register a capability or task term
+description: Propose a stable capability definition, applicable task scope, or controlled-vocabulary synonym/phrase.
+title: "[capability] "
+labels: ["type: vocabulary", "status: triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Do not include credentials, customer data, private source or anything you cannot publish.
+        A capability key needs one stable Boolean proposition, applicable preferred task IDs, a positive example and a contrasting case. Never repurpose an existing key for a changed meaning.
+  - type: input
+    id: capability-key
+    attributes:
+      label: Capability key (underscore-separated lowercase tokens)
+      placeholder: supports_future_mode
+    validations:
+      required: true
+  - type: textarea
+    id: definition
+    attributes:
+      label: One Boolean question and definition
+      description: State the proposition under the stated contract, including valid inputs and documented limits.
+    validations:
+      required: true
+  - type: input
+    id: task
+    attributes:
+      label: Primary applicable task ID
+      placeholder: approximate-membership
+    validations:
+      required: true
+  - type: textarea
+    id: examples
+    attributes:
+      label: Positive example and contrasting case
+      description: Show a method that answers true and a similar method that answers false.
+    validations:
+      required: true
+  - type: textarea
+    id: synonyms
+    attributes:
+      label: Equivalent IDs, search phrases or translation notes (optional)
+  - type: dropdown
+    id: public-confirmation
+    attributes:
+      label: Public-content confirmation
+      options:
+        - I confirm this report contains no secrets, customer data or private source
+    validations:
+      required: true

@@ -1,0 +1,1656 @@
+{
+  "version": "1.0.0",
+  "capabilities": [
+    {
+      "key": "constant_auxiliary_space",
+      "definition": "Is worst-case auxiliary storage bounded by a constant number of machine words independent of input size and all variable parameters? Count recursion, buffers and temporary copies. Exclude input and required output only.",
+      "tasks": [
+        "graph-traversal",
+        "pattern-matching",
+        "prefix-search",
+        "range-query",
+        "reachability",
+        "selection",
+        "set-intersection",
+        "shortest-path",
+        "sorting",
+        "substring-search"
+      ]
+    },
+    {
+      "key": "detects_infeasibility",
+      "definition": "Does the procedure distinguish proven absence of a feasible solution from exhaustion of its search budget?",
+      "tasks": [
+        "constrained-optimization",
+        "integer-programming",
+        "linear-programming",
+        "maximum-flow",
+        "minimum-cost-flow",
+        "optimization"
+      ]
+    },
+    {
+      "key": "detects_negative_cycles",
+      "definition": "Does the procedure report a negative-weight cycle within a specified detection scope when one exists? Merely excluding such graphs is insufficient.",
+      "tasks": [
+        "shortest-path"
+      ]
+    },
+    {
+      "key": "false_negatives",
+      "definition": "Can a query for a present key report absence?",
+      "tasks": [
+        "approximate-membership"
+      ]
+    },
+    {
+      "key": "false_positives",
+      "definition": "Can a query for an absent key report presence?",
+      "tasks": [
+        "approximate-membership"
+      ]
+    },
+    {
+      "key": "guarantees_linearizability",
+      "definition": "For the stated concurrent operations, can every valid history be explained by a legal sequential order respecting real-time precedence?",
+      "tasks": [
+        "approximate-membership",
+        "bitmap-indexing",
+        "cache-admission",
+        "cache-eviction",
+        "cache-management",
+        "cache-replacement",
+        "caching",
+        "dictionary",
+        "key-value-lookup",
+        "membership",
+        "ordered-iteration",
+        "ordered-map",
+        "prefix-search",
+        "priority-queue",
+        "queue-management",
+        "range-query",
+        "range-scan",
+        "scheduling"
+      ]
+    },
+    {
+      "key": "guarantees_lock_freedom",
+      "definition": "Under the documented execution assumptions, does continued execution of pending operations guarantee system-wide progress even if individual participants stop?",
+      "tasks": [
+        "approximate-membership",
+        "bitmap-indexing",
+        "dictionary",
+        "key-value-lookup",
+        "membership",
+        "ordered-map",
+        "priority-queue",
+        "queue-management",
+        "scheduling"
+      ]
+    },
+    {
+      "key": "guarantees_wait_freedom",
+      "definition": "Does each operation complete within a bounded number of its own steps regardless of other participants’ progress under the stated assumptions?",
+      "tasks": [
+        "approximate-membership",
+        "bitmap-indexing",
+        "dictionary",
+        "key-value-lookup",
+        "membership",
+        "ordered-map",
+        "priority-queue",
+        "queue-management",
+        "scheduling"
+      ]
+    },
+    {
+      "key": "preserves_input",
+      "definition": "Does the procedure guarantee that caller-owned input contents remain unchanged throughout execution? Exclude stream cursor movement and explicitly designated work buffers.",
+      "tasks": [
+        "compression",
+        "data-compression",
+        "decompression",
+        "eigenvalue-computation",
+        "graph-traversal",
+        "linear-system-solving",
+        "numerical-integration",
+        "pattern-matching",
+        "prefix-search",
+        "range-query",
+        "reachability",
+        "root-finding",
+        "selection",
+        "set-intersection",
+        "shortest-path",
+        "sorting",
+        "substring-search"
+      ]
+    },
+    {
+      "key": "requires_known_length",
+      "definition": "Must the caller supply the total number of input items before processing starts? A window width or capacity bound alone does not count.",
+      "tasks": [
+        "cardinality-estimation",
+        "compression",
+        "data-compression",
+        "decompression",
+        "distinct-counting",
+        "latency-monitoring",
+        "pattern-matching",
+        "prefix-search",
+        "quantile-estimation",
+        "range-query",
+        "selection",
+        "set-intersection",
+        "set-union",
+        "sorting",
+        "stream-summarization",
+        "substring-search"
+      ]
+    },
+    {
+      "key": "requires_original_keys",
+      "definition": "Must the structure retain or access stored original keys to answer queries? The query argument itself is excluded.",
+      "tasks": [
+        "approximate-membership"
+      ]
+    },
+    {
+      "key": "requires_random_access",
+      "definition": "Does the method require arbitrary indexed reads from caller input? Indexing a private buffer alone does not count.",
+      "tasks": [
+        "compression",
+        "data-compression",
+        "decompression",
+        "eigenvalue-computation",
+        "linear-system-solving",
+        "numerical-integration",
+        "pattern-matching",
+        "prefix-search",
+        "range-query",
+        "root-finding",
+        "selection",
+        "set-intersection",
+        "sorting",
+        "substring-search"
+      ]
+    },
+    {
+      "key": "returns_edit_script",
+      "definition": "Can the result include an ordered sequence of edits transforming the source into the target or matched region?",
+      "tasks": [
+        "edit-distance",
+        "pattern-matching",
+        "prefix-search",
+        "sequence-alignment",
+        "substring-search"
+      ]
+    },
+    {
+      "key": "returns_error_bound",
+      "definition": "Does the result include a justified numerical bound on its error for this run, with any confidence level specified? A general theorem in the documentation alone does not qualify.",
+      "tasks": [
+        "approximate-nearest-neighbor-search",
+        "cardinality-estimation",
+        "constrained-optimization",
+        "distinct-counting",
+        "eigenvalue-computation",
+        "integer-programming",
+        "latency-monitoring",
+        "linear-programming",
+        "linear-system-solving",
+        "nearest-neighbor-search",
+        "numerical-integration",
+        "optimization",
+        "quantile-estimation",
+        "root-finding",
+        "set-union",
+        "spatial-search",
+        "stream-summarization"
+      ]
+    },
+    {
+      "key": "returns_feasible_intermediate",
+      "definition": "Can a caller obtain an intermediate candidate certified to satisfy the constraints before optimality is established?",
+      "tasks": [
+        "constrained-optimization",
+        "integer-programming",
+        "linear-programming",
+        "optimization"
+      ]
+    },
+    {
+      "key": "returns_match_spans",
+      "definition": "Can each reported match identify both boundaries in the original input under a declared coordinate convention?",
+      "tasks": [
+        "edit-distance",
+        "pattern-matching",
+        "prefix-search",
+        "sequence-alignment",
+        "substring-search"
+      ]
+    },
+    {
+      "key": "returns_optimality_certificate",
+      "definition": "Can a result include independently checkable evidence that no better feasible solution exists under the stated objective?",
+      "tasks": [
+        "constrained-optimization",
+        "integer-programming",
+        "linear-programming",
+        "maximum-flow",
+        "minimum-cost-flow",
+        "optimization"
+      ]
+    },
+    {
+      "key": "returns_path",
+      "definition": "Can the caller obtain the actual sequence of vertices or edges witnessing a reported connection? A distance alone is insufficient.",
+      "tasks": [
+        "graph-traversal",
+        "maximum-flow",
+        "minimum-cost-flow",
+        "reachability",
+        "shortest-path"
+      ]
+    },
+    {
+      "key": "returns_position",
+      "definition": "Does the result include a position of the selected element?",
+      "tasks": [
+        "range-query"
+      ]
+    },
+    {
+      "key": "supports_admission_control",
+      "definition": "Can the policy reject an otherwise eligible incoming item on its merits even when space could be made for it? Rejecting oversized items alone does not qualify.",
+      "tasks": [
+        "cache-admission",
+        "cache-eviction",
+        "cache-management",
+        "cache-replacement",
+        "caching"
+      ]
+    },
+    {
+      "key": "supports_arbitrary_ranges",
+      "definition": "Can a caller choose any valid interval independently for each query?",
+      "tasks": [
+        "range-query"
+      ]
+    },
+    {
+      "key": "supports_arbitrary_removal",
+      "definition": "Can an identified live item be removed even when it is not the next item due for extraction?",
+      "tasks": [
+        "priority-queue",
+        "queue-management",
+        "scheduling"
+      ]
+    },
+    {
+      "key": "supports_atomic_batch_updates",
+      "definition": "Does a supported batch update guarantee that either every requested change takes effect or none does on a documented failure? Exclude isolation and crash recovery unless separately stated.",
+      "tasks": [
+        "approximate-membership",
+        "approximate-nearest-neighbor-search",
+        "bitmap-indexing",
+        "dictionary",
+        "key-value-lookup",
+        "membership",
+        "nearest-neighbor-search",
+        "ordered-iteration",
+        "ordered-map",
+        "prefix-search",
+        "range-query",
+        "range-scan",
+        "spatial-search"
+      ]
+    },
+    {
+      "key": "supports_batch_queries",
+      "definition": "Does a defined operation accept multiple queries together and associate each answer with its query? A caller-written loop does not qualify.",
+      "tasks": [
+        "approximate-membership",
+        "approximate-nearest-neighbor-search",
+        "bitmap-indexing",
+        "cardinality-estimation",
+        "dictionary",
+        "distinct-counting",
+        "graph-traversal",
+        "key-value-lookup",
+        "latency-monitoring",
+        "membership",
+        "nearest-neighbor-search",
+        "ordered-iteration",
+        "ordered-map",
+        "prefix-search",
+        "quantile-estimation",
+        "range-query",
+        "range-scan",
+        "reachability",
+        "set-union",
+        "shortest-path",
+        "spatial-search",
+        "stream-summarization"
+      ]
+    },
+    {
+      "key": "supports_batch_updates",
+      "definition": "Can one defined operation submit multiple changes with documented ordering and failure behavior? Atomicity requires a separate guarantee.",
+      "tasks": [
+        "approximate-membership",
+        "approximate-nearest-neighbor-search",
+        "bitmap-indexing",
+        "dictionary",
+        "key-value-lookup",
+        "membership",
+        "nearest-neighbor-search",
+        "ordered-iteration",
+        "ordered-map",
+        "prefix-search",
+        "range-query",
+        "range-scan",
+        "spatial-search"
+      ]
+    },
+    {
+      "key": "supports_bulk_build",
+      "definition": "Is there a dedicated construction procedure for a collection of items beyond repeatedly calling the public insertion operation?",
+      "tasks": [
+        "approximate-membership",
+        "approximate-nearest-neighbor-search",
+        "bitmap-indexing",
+        "dictionary",
+        "key-value-lookup",
+        "membership",
+        "nearest-neighbor-search",
+        "ordered-iteration",
+        "ordered-map",
+        "prefix-search",
+        "range-query",
+        "range-scan",
+        "spatial-search"
+      ]
+    },
+    {
+      "key": "supports_caller_workspace",
+      "definition": "Can the caller provide all variable-size scratch storage using a documented sizing rule? Exclude fixed local variables and final output.",
+      "tasks": [
+        "compression",
+        "data-compression",
+        "decompression",
+        "eigenvalue-computation",
+        "linear-system-solving",
+        "numerical-integration",
+        "pattern-matching",
+        "prefix-search",
+        "range-query",
+        "root-finding",
+        "selection",
+        "set-intersection",
+        "sorting",
+        "substring-search"
+      ]
+    },
+    {
+      "key": "supports_capacity_growth",
+      "definition": "Can an existing instance raise its capacity while retaining current contents and guarantees? State whether it rebuilds internally.",
+      "tasks": [
+        "approximate-membership",
+        "bitmap-indexing",
+        "cache-admission",
+        "cache-eviction",
+        "cache-management",
+        "cache-replacement",
+        "caching",
+        "dictionary",
+        "key-value-lookup",
+        "membership",
+        "ordered-iteration",
+        "ordered-map",
+        "prefix-search",
+        "priority-queue",
+        "queue-management",
+        "range-scan",
+        "scheduling"
+      ]
+    },
+    {
+      "key": "supports_case_folding",
+      "definition": "Can the method compare text under a documented case-folding rule without caller-side transformation? Specify the character repertoire and position mapping.",
+      "tasks": [
+        "edit-distance",
+        "pattern-matching",
+        "prefix-search",
+        "sequence-alignment",
+        "substring-search"
+      ]
+    },
+    {
+      "key": "supports_checkpoint_resume",
+      "definition": "Can the caller save specified state at a documented boundary and resume from it with the same guarantees without replaying the processed prefix?",
+      "tasks": [
+        "cache-admission",
+        "cache-eviction",
+        "cache-management",
+        "cache-replacement",
+        "caching",
+        "cardinality-estimation",
+        "compression",
+        "constrained-optimization",
+        "data-compression",
+        "decompression",
+        "distinct-counting",
+        "eigenvalue-computation",
+        "graph-traversal",
+        "integer-programming",
+        "latency-monitoring",
+        "linear-programming",
+        "linear-system-solving",
+        "numerical-integration",
+        "optimization",
+        "pattern-matching",
+        "prefix-search",
+        "quantile-estimation",
+        "range-query",
+        "reachability",
+        "root-finding",
+        "set-union",
+        "shortest-path",
+        "stream-summarization",
+        "substring-search"
+      ]
+    },
+    {
+      "key": "supports_chunked_input",
+      "definition": "Can the caller supply arbitrary successive chunks, including empty chunks, and obtain a result valid for their concatenation without assembling the entire input first?",
+      "tasks": [
+        "cardinality-estimation",
+        "compression",
+        "data-compression",
+        "decompression",
+        "distinct-counting",
+        "latency-monitoring",
+        "pattern-matching",
+        "prefix-search",
+        "quantile-estimation",
+        "range-query",
+        "selection",
+        "set-difference",
+        "set-intersection",
+        "set-operations",
+        "set-union",
+        "sorting",
+        "stream-summarization",
+        "substring-search",
+        "symmetric-difference"
+      ]
+    },
+    {
+      "key": "supports_concurrent_read_write",
+      "definition": "May a reader and writer overlap on one instance without caller-side serialization under a defined visibility rule?",
+      "tasks": [
+        "approximate-membership",
+        "bitmap-indexing",
+        "cache-admission",
+        "cache-eviction",
+        "cache-management",
+        "cache-replacement",
+        "caching",
+        "dictionary",
+        "key-value-lookup",
+        "membership",
+        "ordered-iteration",
+        "ordered-map",
+        "prefix-search",
+        "priority-queue",
+        "queue-management",
+        "range-query",
+        "range-scan",
+        "scheduling"
+      ]
+    },
+    {
+      "key": "supports_concurrent_reads",
+      "definition": "Does the contract allow simultaneous queries on one prepared instance without caller-side serialization while no writer is active?",
+      "tasks": [
+        "approximate-membership",
+        "approximate-nearest-neighbor-search",
+        "bitmap-indexing",
+        "cache-admission",
+        "cache-eviction",
+        "cache-management",
+        "cache-replacement",
+        "caching",
+        "cardinality-estimation",
+        "dictionary",
+        "distinct-counting",
+        "graph-traversal",
+        "key-value-lookup",
+        "latency-monitoring",
+        "membership",
+        "nearest-neighbor-search",
+        "ordered-iteration",
+        "ordered-map",
+        "prefix-search",
+        "priority-queue",
+        "quantile-estimation",
+        "queue-management",
+        "range-query",
+        "range-scan",
+        "reachability",
+        "scheduling",
+        "set-union",
+        "shortest-path",
+        "spatial-search",
+        "stream-summarization"
+      ]
+    },
+    {
+      "key": "supports_concurrent_writes",
+      "definition": "May multiple writers operate simultaneously on one instance under the contract without caller-side serialization?",
+      "tasks": [
+        "approximate-membership",
+        "bitmap-indexing",
+        "cache-admission",
+        "cache-eviction",
+        "cache-management",
+        "cache-replacement",
+        "caching",
+        "dictionary",
+        "key-value-lookup",
+        "membership",
+        "ordered-iteration",
+        "ordered-map",
+        "prefix-search",
+        "priority-queue",
+        "queue-management",
+        "range-scan",
+        "scheduling"
+      ]
+    },
+    {
+      "key": "supports_custom_distance",
+      "definition": "Can the caller provide a distance function subject to explicit mathematical requirements? Selecting one of several built-in distances alone does not qualify.",
+      "tasks": [
+        "approximate-nearest-neighbor-search",
+        "clustering",
+        "nearest-neighbor-search",
+        "spatial-search"
+      ]
+    },
+    {
+      "key": "supports_custom_order",
+      "definition": "Can the caller supply a comparison order that governs the result, subject to documented ordering laws, without first recoding the input?",
+      "tasks": [
+        "bitmap-indexing",
+        "ordered-iteration",
+        "ordered-map",
+        "pattern-matching",
+        "prefix-search",
+        "priority-queue",
+        "queue-management",
+        "range-query",
+        "range-scan",
+        "scheduling",
+        "selection",
+        "set-intersection",
+        "sorting",
+        "substring-search"
+      ]
+    },
+    {
+      "key": "supports_deletion",
+      "definition": "Can a caller remove a known present key while preserving guarantees for remaining keys without a full rebuild?",
+      "tasks": [
+        "approximate-membership",
+        "approximate-nearest-neighbor-search",
+        "bitmap-indexing",
+        "dictionary",
+        "key-value-lookup",
+        "membership",
+        "nearest-neighbor-search",
+        "ordered-map",
+        "spatial-search"
+      ]
+    },
+    {
+      "key": "supports_difference",
+      "definition": "Does an operation produce the members of the first input absent from the second, respecting any declared multiplicities?",
+      "tasks": [
+        "bitmap-indexing",
+        "set-difference",
+        "set-intersection",
+        "set-operations",
+        "set-union",
+        "symmetric-difference"
+      ]
+    },
+    {
+      "key": "supports_directed_edges",
+      "definition": "Can the method respect edge orientation without assuming a reverse edge exists?",
+      "tasks": [
+        "connected-components",
+        "dynamic-connectivity",
+        "graph-traversal",
+        "maximum-flow",
+        "minimum-cost-flow",
+        "minimum-spanning-tree",
+        "reachability",
+        "shortest-path"
+      ]
+    },
+    {
+      "key": "supports_disjointness_test",
+      "definition": "Can the caller request a Boolean answer to whether two inputs have no common member?",
+      "tasks": [
+        "bitmap-indexing",
+        "set-difference",
+        "set-intersection",
+        "set-operations",
+        "set-union",
+        "symmetric-difference"
+      ]
+    },
+    {
+      "key": "supports_duplicate_keys",
+      "definition": "Can distinct records with equal keys coexist and be retrieved as separate records? Replacing a value or counting occurrences alone does not qualify.",
+      "tasks": [
+        "bitmap-indexing",
+        "dictionary",
+        "key-value-lookup",
+        "membership",
+        "ordered-iteration",
+        "ordered-map",
+        "prefix-search",
+        "priority-queue",
+        "queue-management",
+        "range-scan",
+        "scheduling"
+      ]
+    },
+    {
+      "key": "supports_early_output",
+      "definition": "Can the method emit a final part of the requested answer before input or traversal ends, without later revision? Exclude provisional estimates and progress reports.",
+      "tasks": [
+        "compression",
+        "data-compression",
+        "decompression",
+        "graph-traversal",
+        "pattern-matching",
+        "prefix-search",
+        "range-query",
+        "reachability",
+        "selection",
+        "set-intersection",
+        "shortest-path",
+        "sorting",
+        "substring-search"
+      ]
+    },
+    {
+      "key": "supports_edge_deletion",
+      "definition": "Can a prepared graph remove an identified edge and retain valid query behavior without full reconstruction?",
+      "tasks": [
+        "connected-components",
+        "dynamic-connectivity",
+        "graph-traversal",
+        "maximum-flow",
+        "minimum-cost-flow",
+        "minimum-spanning-tree",
+        "reachability",
+        "shortest-path"
+      ]
+    },
+    {
+      "key": "supports_edge_insertion",
+      "definition": "Can a prepared graph accept an edge addition and retain valid query behavior without full reconstruction?",
+      "tasks": [
+        "connected-components",
+        "dynamic-connectivity",
+        "graph-traversal",
+        "maximum-flow",
+        "minimum-cost-flow",
+        "minimum-spanning-tree",
+        "reachability",
+        "shortest-path"
+      ]
+    },
+    {
+      "key": "supports_edge_weights",
+      "definition": "Do supplied per-edge costs participate in the result beyond adjacency? Capacity limits alone are a different quantity.",
+      "tasks": [
+        "connected-components",
+        "dynamic-connectivity",
+        "graph-traversal",
+        "minimum-spanning-tree",
+        "reachability",
+        "shortest-path"
+      ]
+    },
+    {
+      "key": "supports_edit_threshold",
+      "definition": "Can the caller supply an edit-cost ceiling that changes which matches are accepted or permits an above-threshold result?",
+      "tasks": [
+        "edit-distance",
+        "pattern-matching",
+        "prefix-search",
+        "sequence-alignment",
+        "substring-search"
+      ]
+    },
+    {
+      "key": "supports_entry_pinning",
+      "definition": "Can callers protect selected resident items from ordinary eviction until explicitly released? Explain what happens when no victim is eligible.",
+      "tasks": [
+        "cache-admission",
+        "cache-eviction",
+        "cache-management",
+        "cache-replacement",
+        "caching"
+      ]
+    },
+    {
+      "key": "supports_error_target",
+      "definition": "Can a caller specify a numerical error tolerance that determines work or sizing under a stated error guarantee? A tuning knob with no error contract is insufficient.",
+      "tasks": [
+        "approximate-membership",
+        "approximate-nearest-neighbor-search",
+        "cardinality-estimation",
+        "constrained-optimization",
+        "distinct-counting",
+        "eigenvalue-computation",
+        "integer-programming",
+        "latency-monitoring",
+        "linear-programming",
+        "linear-system-solving",
+        "nearest-neighbor-search",
+        "numerical-integration",
+        "optimization",
+        "quantile-estimation",
+        "root-finding",
+        "set-union",
+        "spatial-search",
+        "stream-summarization"
+      ]
+    },
+    {
+      "key": "supports_expiration",
+      "definition": "Can the method retire contributions according to a documented age or window rule without a full rebuild or caller-supplied list of expired items?",
+      "tasks": [
+        "bitmap-indexing",
+        "cache-admission",
+        "cache-eviction",
+        "cache-management",
+        "cache-replacement",
+        "caching",
+        "cardinality-estimation",
+        "dictionary",
+        "distinct-counting",
+        "key-value-lookup",
+        "latency-monitoring",
+        "membership",
+        "ordered-map",
+        "quantile-estimation",
+        "set-union",
+        "stream-summarization"
+      ]
+    },
+    {
+      "key": "supports_external_dictionary",
+      "definition": "Can an encoder and decoder use the same caller-supplied dictionary named independently of the encoded payload?",
+      "tasks": [
+        "compression",
+        "data-compression",
+        "decompression"
+      ]
+    },
+    {
+      "key": "supports_external_storage",
+      "definition": "Can the specified procedure operate on data larger than memory using explicit block transfers or spill files within its stated memory limit? Incidental operating-system paging does not count.",
+      "tasks": [
+        "bitmap-indexing",
+        "dictionary",
+        "graph-traversal",
+        "key-value-lookup",
+        "membership",
+        "ordered-iteration",
+        "ordered-map",
+        "pattern-matching",
+        "prefix-search",
+        "range-scan",
+        "reachability",
+        "selection",
+        "set-difference",
+        "set-intersection",
+        "set-operations",
+        "set-union",
+        "shortest-path",
+        "sorting",
+        "substring-search",
+        "symmetric-difference"
+      ]
+    },
+    {
+      "key": "supports_failure_probability_target",
+      "definition": "Can the caller set an upper bound on the probability of a defined failure event? Identify the event, probability space and whether the bound applies per query or across a run.",
+      "tasks": [
+        "approximate-membership",
+        "approximate-nearest-neighbor-search",
+        "cardinality-estimation",
+        "constrained-optimization",
+        "distinct-counting",
+        "integer-programming",
+        "latency-monitoring",
+        "linear-programming",
+        "nearest-neighbor-search",
+        "optimization",
+        "quantile-estimation",
+        "set-union",
+        "spatial-search",
+        "stream-summarization"
+      ]
+    },
+    {
+      "key": "supports_historical_queries",
+      "definition": "Can a query name a retained prior version while leaving the current version available? Restoring an old checkpoint alone does not qualify.",
+      "tasks": [
+        "bitmap-indexing",
+        "connected-components",
+        "dictionary",
+        "dynamic-connectivity",
+        "key-value-lookup",
+        "membership",
+        "minimum-spanning-tree",
+        "ordered-iteration",
+        "ordered-map",
+        "prefix-search",
+        "range-query",
+        "range-scan"
+      ]
+    },
+    {
+      "key": "supports_in_place_output",
+      "definition": "Can the designated output legally occupy the same storage as a designated input under the stated aliasing rules? Document which buffers may coincide.",
+      "tasks": [
+        "compression",
+        "data-compression",
+        "decompression",
+        "eigenvalue-computation",
+        "linear-system-solving",
+        "numerical-integration",
+        "pattern-matching",
+        "root-finding",
+        "selection",
+        "set-intersection",
+        "sorting",
+        "substring-search"
+      ]
+    },
+    {
+      "key": "supports_incremental_construction",
+      "definition": "Can the builder consume a single pass of arrivals without retaining or replaying the entire key set or its per-key fingerprints?",
+      "tasks": [
+        "approximate-membership",
+        "approximate-nearest-neighbor-search",
+        "bitmap-indexing",
+        "dictionary",
+        "key-value-lookup",
+        "membership",
+        "nearest-neighbor-search",
+        "ordered-map",
+        "spatial-search"
+      ]
+    },
+    {
+      "key": "supports_independent_blocks",
+      "definition": "Can a block be decoded using only its own bytes and declared shared metadata, without decoding earlier blocks?",
+      "tasks": [
+        "compression",
+        "data-compression",
+        "decompression"
+      ]
+    },
+    {
+      "key": "supports_insertion",
+      "definition": "Can a ready structure accept another key without rebuilding the entire structure?",
+      "tasks": [
+        "approximate-membership",
+        "approximate-nearest-neighbor-search",
+        "bitmap-indexing",
+        "dictionary",
+        "key-value-lookup",
+        "membership",
+        "nearest-neighbor-search",
+        "ordered-map",
+        "spatial-search"
+      ]
+    },
+    {
+      "key": "supports_intersection",
+      "definition": "Does an operation produce just the members common to both inputs?",
+      "tasks": [
+        "bitmap-indexing",
+        "set-difference",
+        "set-intersection",
+        "set-operations",
+        "set-union",
+        "symmetric-difference"
+      ]
+    },
+    {
+      "key": "supports_intersection_count",
+      "definition": "Can the caller obtain the intersection cardinality without requesting the intersection members?",
+      "tasks": [
+        "bitmap-indexing",
+        "set-difference",
+        "set-intersection",
+        "set-operations",
+        "set-union",
+        "symmetric-difference"
+      ]
+    },
+    {
+      "key": "supports_iteration_limit",
+      "definition": "Can the caller set a maximum iteration count with defined output or failure behavior at the limit?",
+      "tasks": [
+        "constrained-optimization",
+        "eigenvalue-computation",
+        "integer-programming",
+        "linear-programming",
+        "linear-system-solving",
+        "numerical-integration",
+        "optimization",
+        "root-finding"
+      ]
+    },
+    {
+      "key": "supports_lossless_round_trip",
+      "definition": "Does decoding every valid encoded input reproduce the original exactly under the defined units of equality?",
+      "tasks": [
+        "compression",
+        "data-compression",
+        "decompression"
+      ]
+    },
+    {
+      "key": "supports_meld",
+      "definition": "Can two compatible queues be combined into a queue containing both sets of live items without caller-side reinsertion? State what happens to the sources.",
+      "tasks": [
+        "priority-queue",
+        "queue-management",
+        "scheduling"
+      ]
+    },
+    {
+      "key": "supports_memory_budget",
+      "definition": "Can the caller impose a working-memory ceiling that the algorithm respects with documented behavior when it cannot proceed? An asymptotic bound alone is insufficient.",
+      "tasks": [
+        "approximate-nearest-neighbor-search",
+        "cache-admission",
+        "cache-eviction",
+        "cache-management",
+        "cache-replacement",
+        "caching",
+        "cardinality-estimation",
+        "compression",
+        "constrained-optimization",
+        "data-compression",
+        "decompression",
+        "distinct-counting",
+        "integer-programming",
+        "latency-monitoring",
+        "linear-programming",
+        "nearest-neighbor-search",
+        "optimization",
+        "pattern-matching",
+        "quantile-estimation",
+        "selection",
+        "set-intersection",
+        "set-union",
+        "sorting",
+        "spatial-search",
+        "stream-summarization",
+        "substring-search"
+      ]
+    },
+    {
+      "key": "supports_merge",
+      "definition": "Can two compatible summaries form a summary of their union with the stated guarantees without replaying keys? Document compatibility and capacity limits.",
+      "tasks": [
+        "approximate-membership",
+        "cardinality-estimation",
+        "distinct-counting",
+        "latency-monitoring",
+        "quantile-estimation",
+        "set-difference",
+        "set-intersection",
+        "set-operations",
+        "set-union",
+        "stream-summarization",
+        "symmetric-difference"
+      ]
+    },
+    {
+      "key": "supports_multiple_patterns",
+      "definition": "Can a single search operation match a supplied collection of patterns against the same input and identify which patterns matched?",
+      "tasks": [
+        "pattern-matching",
+        "prefix-search",
+        "substring-search"
+      ]
+    },
+    {
+      "key": "supports_multiple_right_hand_sides",
+      "definition": "Can a single prepared system solve for several right-hand sides while reusing work on the coefficient matrix?",
+      "tasks": [
+        "linear-system-solving"
+      ]
+    },
+    {
+      "key": "supports_multiple_sources",
+      "definition": "Can one invocation accept a set of starting vertices and compute a joint answer under a defined source rule?",
+      "tasks": [
+        "graph-traversal",
+        "maximum-flow",
+        "minimum-cost-flow",
+        "reachability",
+        "shortest-path"
+      ]
+    },
+    {
+      "key": "supports_multiplicity",
+      "definition": "Can the result distinguish repeated occurrences of the same item by reporting its count or preserving repeated copies? Distinct-count estimates alone do not qualify.",
+      "tasks": [
+        "bitmap-indexing",
+        "cardinality-estimation",
+        "dictionary",
+        "distinct-counting",
+        "key-value-lookup",
+        "latency-monitoring",
+        "membership",
+        "ordered-map",
+        "quantile-estimation",
+        "set-difference",
+        "set-intersection",
+        "set-operations",
+        "set-union",
+        "stream-summarization",
+        "symmetric-difference"
+      ]
+    },
+    {
+      "key": "supports_negative_edge_weights",
+      "definition": "Does the valid input domain include negative edge costs? State any restrictions on cycles.",
+      "tasks": [
+        "minimum-spanning-tree",
+        "shortest-path"
+      ]
+    },
+    {
+      "key": "supports_ordered_iteration",
+      "definition": "Can the structure enumerate stored keys in sorted order without a separate sort?",
+      "tasks": [
+        "bitmap-indexing",
+        "dictionary",
+        "key-value-lookup",
+        "membership",
+        "ordered-iteration",
+        "ordered-map",
+        "prefix-search",
+        "range-scan"
+      ]
+    },
+    {
+      "key": "supports_out_of_order_events",
+      "definition": "Can the method honor event-time semantics when timestamps arrive out of order within a stated lateness policy?",
+      "tasks": [
+        "cache-admission",
+        "cache-eviction",
+        "cache-management",
+        "cache-replacement",
+        "caching",
+        "cardinality-estimation",
+        "distinct-counting",
+        "latency-monitoring",
+        "quantile-estimation",
+        "set-union",
+        "stream-summarization"
+      ]
+    },
+    {
+      "key": "supports_output_streaming",
+      "definition": "Can the caller consume results through a sink or iterator without the method materializing the entire output? Output may begin after the input ends.",
+      "tasks": [
+        "compression",
+        "data-compression",
+        "decompression",
+        "graph-traversal",
+        "pattern-matching",
+        "prefix-search",
+        "range-query",
+        "reachability",
+        "selection",
+        "set-difference",
+        "set-intersection",
+        "set-operations",
+        "set-union",
+        "shortest-path",
+        "sorting",
+        "substring-search",
+        "symmetric-difference"
+      ]
+    },
+    {
+      "key": "supports_overlapping_matches",
+      "definition": "Can the method report every occurrence even when two matches share input positions?",
+      "tasks": [
+        "pattern-matching",
+        "prefix-search",
+        "substring-search"
+      ]
+    },
+    {
+      "key": "supports_parallel_edges",
+      "definition": "Can distinct edges between the same endpoints be supplied without requiring the caller to collapse them?",
+      "tasks": [
+        "connected-components",
+        "dynamic-connectivity",
+        "graph-traversal",
+        "maximum-flow",
+        "minimum-cost-flow",
+        "minimum-spanning-tree",
+        "reachability",
+        "shortest-path"
+      ]
+    },
+    {
+      "key": "supports_per_entry_expiration",
+      "definition": "Can different entries carry independent expiration deadlines enforced by the policy? One shared lifetime set at construction is insufficient.",
+      "tasks": [
+        "cache-admission",
+        "cache-eviction",
+        "cache-management",
+        "cache-replacement",
+        "caching"
+      ]
+    },
+    {
+      "key": "supports_point_updates",
+      "definition": "Can one existing value be changed by key or position while retaining query guarantees without a full rebuild?",
+      "tasks": [
+        "bitmap-indexing",
+        "dictionary",
+        "key-value-lookup",
+        "membership",
+        "ordered-iteration",
+        "ordered-map",
+        "prefix-search",
+        "range-query",
+        "range-scan"
+      ]
+    },
+    {
+      "key": "supports_predecessor",
+      "definition": "Can a query return the greatest stored key strictly less than a supplied bound, or report that none exists?",
+      "tasks": [
+        "bitmap-indexing",
+        "dictionary",
+        "key-value-lookup",
+        "membership",
+        "ordered-iteration",
+        "ordered-map",
+        "prefix-search",
+        "range-scan"
+      ]
+    },
+    {
+      "key": "supports_prefix_queries",
+      "definition": "Can a caller retrieve all stored keys beginning with a supplied prefix through a defined prefix operation?",
+      "tasks": [
+        "bitmap-indexing",
+        "dictionary",
+        "key-value-lookup",
+        "membership",
+        "ordered-iteration",
+        "ordered-map",
+        "pattern-matching",
+        "prefix-search",
+        "range-scan",
+        "substring-search"
+      ]
+    },
+    {
+      "key": "supports_priority_change",
+      "definition": "Can a caller change the priority of an identified live item without removing and reinserting it? State the allowed direction of change.",
+      "tasks": [
+        "priority-queue",
+        "queue-management",
+        "scheduling"
+      ]
+    },
+    {
+      "key": "supports_query_filter",
+      "definition": "Can a caller restrict eligible candidates by a predicate applied before final result truncation? Filtering an already truncated result can miss eligible answers.",
+      "tasks": [
+        "approximate-nearest-neighbor-search",
+        "bitmap-indexing",
+        "nearest-neighbor-search",
+        "ordered-iteration",
+        "ordered-map",
+        "pattern-matching",
+        "prefix-search",
+        "range-scan",
+        "spatial-search",
+        "substring-search"
+      ]
+    },
+    {
+      "key": "supports_radius_queries",
+      "definition": "Can the caller request all candidates within a distance threshold under the stated recall contract? Returning a fixed number of neighbors alone is insufficient.",
+      "tasks": [
+        "approximate-nearest-neighbor-search",
+        "nearest-neighbor-search",
+        "spatial-search"
+      ]
+    },
+    {
+      "key": "supports_random_access_decode",
+      "definition": "Can a caller retrieve a designated output region without decoding the entire preceding stream? Describe any required index.",
+      "tasks": [
+        "compression",
+        "data-compression",
+        "decompression"
+      ]
+    },
+    {
+      "key": "supports_range_count",
+      "definition": "Can the caller request the count in a specified interval without receiving its individual records? State whether bounds are inclusive.",
+      "tasks": [
+        "bitmap-indexing",
+        "ordered-iteration",
+        "ordered-map",
+        "prefix-search",
+        "range-query",
+        "range-scan"
+      ]
+    },
+    {
+      "key": "supports_range_scan",
+      "definition": "Can a caller enumerate records in a specified key or position interval without scanning all preceding records? An aggregate alone does not qualify.",
+      "tasks": [
+        "bitmap-indexing",
+        "dictionary",
+        "key-value-lookup",
+        "membership",
+        "ordered-iteration",
+        "ordered-map",
+        "prefix-search",
+        "range-query",
+        "range-scan"
+      ]
+    },
+    {
+      "key": "supports_range_updates",
+      "definition": "Can one operation apply a change to an interval of positions or keys without the caller identifying each item?",
+      "tasks": [
+        "bitmap-indexing",
+        "ordered-iteration",
+        "ordered-map",
+        "prefix-search",
+        "range-query",
+        "range-scan"
+      ]
+    },
+    {
+      "key": "supports_rank",
+      "definition": "Can a query return the number or fraction of items preceding a supplied value under a defined tie rule? State units and approximation guarantees.",
+      "tasks": [
+        "bitmap-indexing",
+        "dictionary",
+        "key-value-lookup",
+        "latency-monitoring",
+        "membership",
+        "ordered-iteration",
+        "ordered-map",
+        "prefix-search",
+        "quantile-estimation",
+        "range-scan"
+      ]
+    },
+    {
+      "key": "supports_repeated_queries",
+      "definition": "Can a prepared structure answer successive queries without reconstruction or consumption of its prepared state?",
+      "tasks": [
+        "approximate-membership",
+        "approximate-nearest-neighbor-search",
+        "bitmap-indexing",
+        "cardinality-estimation",
+        "dictionary",
+        "distinct-counting",
+        "graph-traversal",
+        "key-value-lookup",
+        "latency-monitoring",
+        "membership",
+        "nearest-neighbor-search",
+        "ordered-iteration",
+        "ordered-map",
+        "prefix-search",
+        "quantile-estimation",
+        "range-query",
+        "range-scan",
+        "reachability",
+        "set-union",
+        "shortest-path",
+        "spatial-search",
+        "stream-summarization"
+      ]
+    },
+    {
+      "key": "supports_retractions",
+      "definition": "Can a caller cancel a previously contributed observation while preserving the summary guarantees for the remaining observations? Automatic aging alone does not qualify.",
+      "tasks": [
+        "cardinality-estimation",
+        "distinct-counting",
+        "latency-monitoring",
+        "quantile-estimation",
+        "set-union",
+        "stream-summarization"
+      ]
+    },
+    {
+      "key": "supports_reverse_iteration",
+      "definition": "Can an iterator emit the stored keys in descending order without first materializing and reversing the forward result?",
+      "tasks": [
+        "bitmap-indexing",
+        "ordered-iteration",
+        "ordered-map",
+        "prefix-search",
+        "range-scan"
+      ]
+    },
+    {
+      "key": "supports_rollback",
+      "definition": "Can a defined undo operation restore an earlier logical state without replaying the original input? State how far back it can go.",
+      "tasks": [
+        "bitmap-indexing",
+        "connected-components",
+        "dictionary",
+        "dynamic-connectivity",
+        "key-value-lookup",
+        "membership",
+        "minimum-spanning-tree",
+        "ordered-iteration",
+        "ordered-map",
+        "prefix-search",
+        "priority-queue",
+        "queue-management",
+        "range-query",
+        "range-scan",
+        "scheduling"
+      ]
+    },
+    {
+      "key": "supports_seeded_replay",
+      "definition": "For a randomized procedure, does supplying the same seed and other documented inputs reproduce its choices within the declared execution environment?",
+      "tasks": [
+        "approximate-membership",
+        "approximate-nearest-neighbor-search",
+        "cardinality-estimation",
+        "constrained-optimization",
+        "distinct-counting",
+        "integer-programming",
+        "latency-monitoring",
+        "linear-programming",
+        "nearest-neighbor-search",
+        "optimization",
+        "pattern-matching",
+        "quantile-estimation",
+        "selection",
+        "set-intersection",
+        "set-union",
+        "sorting",
+        "spatial-search",
+        "stream-summarization",
+        "substring-search"
+      ]
+    },
+    {
+      "key": "supports_select_by_rank",
+      "definition": "Can a query return an item or value at a requested rank or quantile? Define indexing, interpolation and permitted error.",
+      "tasks": [
+        "bitmap-indexing",
+        "dictionary",
+        "key-value-lookup",
+        "latency-monitoring",
+        "membership",
+        "ordered-iteration",
+        "ordered-map",
+        "prefix-search",
+        "quantile-estimation",
+        "range-scan",
+        "selection"
+      ]
+    },
+    {
+      "key": "supports_self_exclusion",
+      "definition": "Can a query exclude its own record by identity while retaining distinct records with equal coordinates?",
+      "tasks": [
+        "approximate-nearest-neighbor-search",
+        "nearest-neighbor-search",
+        "spatial-search"
+      ]
+    },
+    {
+      "key": "supports_single_pass",
+      "definition": "Can the method complete its result in one forward pass over each primary input without rewinding it? Report any buffering separately.",
+      "tasks": [
+        "cardinality-estimation",
+        "compression",
+        "data-compression",
+        "decompression",
+        "distinct-counting",
+        "latency-monitoring",
+        "pattern-matching",
+        "prefix-search",
+        "quantile-estimation",
+        "range-query",
+        "selection",
+        "set-difference",
+        "set-intersection",
+        "set-operations",
+        "set-union",
+        "sorting",
+        "stream-summarization",
+        "substring-search",
+        "symmetric-difference"
+      ]
+    },
+    {
+      "key": "supports_sliding_window",
+      "definition": "Can the method maintain an answer for the latest fixed number of arrivals as the window advances without recomputing it from scratch?",
+      "tasks": [
+        "cardinality-estimation",
+        "distinct-counting",
+        "latency-monitoring",
+        "pattern-matching",
+        "prefix-search",
+        "quantile-estimation",
+        "range-query",
+        "set-union",
+        "stream-summarization",
+        "substring-search"
+      ]
+    },
+    {
+      "key": "supports_sparse_input",
+      "definition": "Can a documented sparse representation be processed without first expanding it to a dense array?",
+      "tasks": [
+        "constrained-optimization",
+        "eigenvalue-computation",
+        "graph-traversal",
+        "integer-programming",
+        "linear-programming",
+        "linear-system-solving",
+        "numerical-integration",
+        "optimization",
+        "reachability",
+        "root-finding",
+        "shortest-path"
+      ]
+    },
+    {
+      "key": "supports_successor",
+      "definition": "Can a query return the least stored key strictly greater than a supplied bound, or report that none exists?",
+      "tasks": [
+        "bitmap-indexing",
+        "dictionary",
+        "key-value-lookup",
+        "membership",
+        "ordered-iteration",
+        "ordered-map",
+        "prefix-search",
+        "range-scan"
+      ]
+    },
+    {
+      "key": "supports_symmetric_difference",
+      "definition": "Does an operation produce the members present in exactly one input?",
+      "tasks": [
+        "bitmap-indexing",
+        "set-difference",
+        "set-intersection",
+        "set-operations",
+        "set-union",
+        "symmetric-difference"
+      ]
+    },
+    {
+      "key": "supports_tie_breaking",
+      "definition": "Can the caller select a tie rule without changing the primary ranking? A single fixed tie rule answers false.",
+      "tasks": [
+        "approximate-nearest-neighbor-search",
+        "constrained-optimization",
+        "integer-programming",
+        "linear-programming",
+        "nearest-neighbor-search",
+        "optimization",
+        "pattern-matching",
+        "priority-queue",
+        "queue-management",
+        "range-query",
+        "scheduling",
+        "selection",
+        "set-intersection",
+        "sorting",
+        "spatial-search",
+        "substring-search"
+      ]
+    },
+    {
+      "key": "supports_time_windows",
+      "definition": "Can a caller specify a time interval whose boundaries determine which events contribute? Document which clock or timestamp governs inclusion.",
+      "tasks": [
+        "cache-admission",
+        "cache-eviction",
+        "cache-management",
+        "cache-replacement",
+        "caching",
+        "cardinality-estimation",
+        "distinct-counting",
+        "latency-monitoring",
+        "quantile-estimation",
+        "range-query",
+        "set-union",
+        "stream-summarization"
+      ]
+    },
+    {
+      "key": "supports_top_k",
+      "definition": "Can the caller request the k highest-ranked results without receiving the remaining items? Document ties, ranking direction and permitted error.",
+      "tasks": [
+        "approximate-nearest-neighbor-search",
+        "frequency-estimation",
+        "heavy-hitters",
+        "nearest-neighbor-search",
+        "selection",
+        "sorting",
+        "spatial-search"
+      ]
+    },
+    {
+      "key": "supports_transpositions",
+      "definition": "Is swapping adjacent symbols a primitive permitted edit with its own cost? Two substitutions alone do not qualify.",
+      "tasks": [
+        "edit-distance",
+        "pattern-matching",
+        "prefix-search",
+        "sequence-alignment",
+        "substring-search"
+      ]
+    },
+    {
+      "key": "supports_union",
+      "definition": "Does an operation produce the members present in either input under the declared set semantics? A summary that cannot recover members is insufficient.",
+      "tasks": [
+        "bitmap-indexing",
+        "set-difference",
+        "set-intersection",
+        "set-operations",
+        "set-union",
+        "symmetric-difference"
+      ]
+    },
+    {
+      "key": "supports_variable_size_entries",
+      "definition": "Can one policy instance account for entries whose sizes or costs differ?",
+      "tasks": [
+        "cache-admission",
+        "cache-eviction",
+        "cache-management",
+        "cache-replacement",
+        "caching"
+      ]
+    },
+    {
+      "key": "supports_warm_start",
+      "definition": "Can a caller supply a previous solution or estimate as the starting point of a new solve? Resuming a suspended run answers a different question.",
+      "tasks": [
+        "constrained-optimization",
+        "eigenvalue-computation",
+        "integer-programming",
+        "linear-programming",
+        "linear-system-solving",
+        "numerical-integration",
+        "optimization",
+        "root-finding"
+      ]
+    },
+    {
+      "key": "supports_weighted_observations",
+      "definition": "Can an observation carry a weight that affects the statistic or objective without repeated submission? State the allowed weight domain.",
+      "tasks": [
+        "cardinality-estimation",
+        "constrained-optimization",
+        "distinct-counting",
+        "integer-programming",
+        "latency-monitoring",
+        "linear-programming",
+        "optimization",
+        "quantile-estimation",
+        "set-union",
+        "stream-summarization"
+      ]
+    },
+    {
+      "key": "supports_wildcards",
+      "definition": "Can the query contain operators that match unspecified symbols under a defined wildcard grammar?",
+      "tasks": [
+        "pattern-matching",
+        "prefix-search",
+        "substring-search"
+      ]
+    }
+  ]
+}

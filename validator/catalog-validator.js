@@ -4,14 +4,17 @@
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { basename, extname, join, relative } from "node:path";
 import { TextDecoder } from "node:util";
+import { loadOverlays, validateOverlayCycles } from "./discovery.js";
+import { loadTaxonomy, validateReleaseCapabilities } from "./taxonomy.js";
 import { addUnique, isDate, isId, isText, isVersion } from "./toml-rules.js";
 
 function isJsonObject(value) {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
-function validate(collectionRoot, releases, findings, forPublication) {
+function validate(collectionRoot, releases, findings, forPublication, taxonomy = null, overlays = null) {
   const decisions = new Map();
+  const resolvedTaxonomy = taxonomy ?? loadTaxonomy(collectionRoot, findings);
   const catalogDir = join(collectionRoot, "catalog");
   if (!existsSync(catalogDir) || !statSync(catalogDir).isDirectory()) {
     for (const id of distinctReleaseIds(releases)) {
@@ -20,7 +23,8 @@ function validate(collectionRoot, releases, findings, forPublication) {
     validateRelationTargets(releases, findings);
     validateSupersessionCycles(releases, decisions, findings);
     validateReplacementTargets(releases, decisions, findings);
-    validateCapabilityRegistrations(collectionRoot, releases, findings);
+    validateReleaseCapabilities(resolvedTaxonomy, releases, findings, forPublication);
+    if (overlays !== null) validateOverlayCycles(releases, decisions, overlays, findings);
     return decisions;
   }
 
@@ -71,94 +75,14 @@ function validate(collectionRoot, releases, findings, forPublication) {
   validateRelationTargets(releases, findings);
   validateSupersessionCycles(releases, decisions, findings);
   validateReplacementTargets(releases, decisions, findings);
-  validateCapabilityRegistrations(collectionRoot, releases, findings);
+  validateReleaseCapabilities(resolvedTaxonomy, releases, findings, forPublication);
+  if (overlays === null) {
+    const loaded = loadOverlays(collectionRoot, releases, resolvedTaxonomy, findings);
+    validateOverlayCycles(releases, decisions, loaded, findings);
+  } else {
+    validateOverlayCycles(releases, decisions, overlays, findings);
+  }
   return decisions;
-}
-
-function validateCapabilityRegistrations(collectionRoot, releases, findings) {
-  const registryPath = join(collectionRoot, "taxonomy", "capabilities.json");
-  if (!existsSync(registryPath) || !statSync(registryPath).isFile()) return;
-  let registryRoot;
-  try {
-    registryRoot = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(readFileSync(registryPath)));
-  } catch (error) {
-    findings.error(
-      "capability-registry-json",
-      registryPath,
-      "",
-      error instanceof Error ? error.message : String(error),
-    );
-    return;
-  }
-  if (
-    !isJsonObject(registryRoot) ||
-    typeof registryRoot.version !== "string" ||
-    !Array.isArray(registryRoot.capabilities)
-  ) {
-    findings.error(
-      "capability-registry-shape",
-      registryPath,
-      "",
-      "Capability registry must contain version and capabilities.",
-    );
-    return;
-  }
-  const registry = new Map();
-  for (const item of registryRoot.capabilities) {
-    if (
-      !isJsonObject(item) ||
-      typeof item.key !== "string" ||
-      typeof item.definition !== "string" ||
-      !Array.isArray(item.tasks) ||
-      item.tasks.length === 0 ||
-      !item.tasks.every((task) => typeof task === "string")
-    ) {
-      findings.error(
-        "capability-registry-entry",
-        registryPath,
-        "capabilities",
-        "Capability registry entries require key, definition and nonempty tasks.",
-      );
-      continue;
-    }
-    if (registry.has(item.key)) {
-      findings.error(
-        "capability-registry-duplicate",
-        registryPath,
-        "capabilities",
-        `Duplicate capability key '${item.key}'.`,
-      );
-      continue;
-    }
-    registry.set(item.key, new Set(item.tasks));
-  }
-  for (const release of releases.values()) {
-    const capabilities = release.raw.capabilities;
-    if (!isJsonObject(capabilities)) continue;
-    const tasks =
-      isJsonObject(release.raw.classification) && Array.isArray(release.raw.classification.tasks)
-        ? release.raw.classification.tasks.filter((task) => typeof task === "string")
-        : [];
-    for (const key of Object.keys(capabilities)) {
-      const path = `capabilities/${key}`;
-      const registered = registry.get(key);
-      if (registered === undefined) {
-        findings.publication(
-          "unregistered-capability",
-          release.sourcePath,
-          path,
-          `Capability key '${key}' is not registered in taxonomy/capabilities.json.`,
-        );
-      } else if (!tasks.some((task) => registered.has(task))) {
-        findings.publication(
-          "inapplicable-capability",
-          release.sourcePath,
-          path,
-          `Capability key '${key}' has no applicable task match for this entry.`,
-        );
-      }
-    }
-  }
 }
 
 function distinctReleaseIds(releases) {
@@ -619,18 +543,17 @@ function compareVersionNumbers(left, right) {
   return 0;
 }
 
-function activeReleasesByMethod(releases, decisions) {
+function validateSupersessionCycles(releases, decisions, findings) {
   const byId = new Map();
   for (const release of releases.values()) {
     const id = release.identity.id;
     if (!byId.has(id)) byId.set(id, []);
     byId.get(id).push(release);
   }
-  const selected = new Map();
+  const current = new Map();
   for (const [id, list] of byId) {
     const decision = decisions.get(id);
-    const preferred =
-      decision?.recommendedVersion ?? decision?.previewVersion ?? null;
+    const preferred = decision?.recommendedVersion ?? decision?.previewVersion ?? null;
     const chosen =
       (preferred === null
         ? null
@@ -638,44 +561,54 @@ function activeReleasesByMethod(releases, decisions) {
       [...list].sort((left, right) =>
         compareVersionNumbers(right.identity.version, left.identity.version),
       )[0];
-    selected.set(id, chosen);
+    if (chosen) current.set(id, chosen);
   }
-  return selected;
-}
-
-function validateSupersessionCycles(releases, decisions, findings) {
-  const edges = new Map();
-  const addEdge = (older, newer) => {
-    if (!edges.has(older)) edges.set(older, new Set());
-    edges.get(older).add(newer);
-    if (!edges.has(newer)) edges.set(newer, new Set());
-  };
-  for (const [id, release] of activeReleasesByMethod(releases, decisions)) {
-    if (!edges.has(id)) edges.set(id, new Set());
-    const relations = release.raw.relations;
-    if (!Array.isArray(relations)) continue;
-    for (const relation of relations) {
-      if (!isJsonObject(relation) || typeof relation.entry !== "string") continue;
-      if (relation.kind === "superseded-by") {
-        // The declaring method is older and points toward its replacement.
-        addEdge(id, relation.entry);
-      } else if (relation.kind === "supersedes") {
-        // The declaring method is newer and orients the edge from the older target.
-        addEdge(relation.entry, id);
+  const buildEdges = (selection) => {
+    const edges = new Map();
+    const addEdge = (older, newer) => {
+      if (!edges.has(older)) edges.set(older, new Set());
+      edges.get(older).add(newer);
+      if (!edges.has(newer)) edges.set(newer, new Set());
+    };
+    for (const id of selection.keys()) if (!edges.has(id)) edges.set(id, new Set());
+    for (const [id, release] of selection) {
+      const relations = release.raw.relations;
+      if (!Array.isArray(relations)) continue;
+      for (const relation of relations) {
+        if (!isJsonObject(relation) || typeof relation.entry !== "string") continue;
+        if (relation.kind === "superseded-by") addEdge(id, relation.entry);
+        else if (relation.kind === "supersedes") addEdge(relation.entry, id);
       }
     }
-  }
-  const visiting = new Set();
-  const visited = new Set();
-  for (const id of edges.keys()) {
-    if (hasCycle(id, edges, visiting, visited)) {
-      findings.publication(
-        "supersession-cycle",
-        "catalog",
-        id,
-        "Supersession relations form a cycle.",
-      );
-      return;
+    return edges;
+  };
+  const check = (selection, file) => {
+    const edges = buildEdges(selection);
+    const visiting = new Set();
+    const visited = new Set();
+    for (const id of edges.keys()) {
+      if (hasCycle(id, edges, visiting, visited)) {
+        findings.publication(
+          "supersession-cycle",
+          file,
+          id,
+          "Supersession relations form a cycle.",
+        );
+        return false;
+      }
+      visiting.clear();
+      visited.clear();
+    }
+    return true;
+  };
+  if (!check(current, "catalog")) return;
+  // Check each staged candidate substituted for its method's current selection.
+  for (const [id, list] of byId) {
+    for (const candidate of list) {
+      if (current.get(id) === candidate) continue;
+      const proposal = new Map(current);
+      proposal.set(id, candidate);
+      if (!check(proposal, candidate.sourcePath)) return;
     }
   }
 }

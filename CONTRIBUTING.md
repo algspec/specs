@@ -13,6 +13,8 @@ You do not need frontend tools to contribute. Use the smallest route that matche
 | Reproduce an entry | Implementation revision, independence, checks run, failures, report | Reproduction review evidence |
 | Propose an algorithm | Problem, method, alternatives, distinctive value, source or derivation | Proposal issue |
 | Submit a full entry | One TOML file plus provenance and contribution terms | Pull request staging it under `contrib/` |
+| Suggest a connection | Declaring ID/version, target ID/name, kind, reason, conditions and comparison sources for compared-with | Reviewed link-only PATCH to a new release |
+| Register a capability or task phrase | One Boolean question, applicable task IDs, positive example and contrasting case | Catalog vocabulary review and registry update |
 
 Unsure whether a defect comes from the TOML or the renderer? Open it in either repository. Maintainers will transfer or cross-link it and keep your original reproduction steps. Rendering, layout, accessibility and deployment defects belong in `algspec/website`.
 
@@ -27,7 +29,7 @@ Unsure whether a defect comes from the TOML or the renderer? Open it in either r
 
 ## Adding a release
 
-1. Copy `templates/starter.toml` to `<id>-<version>.toml`. Use `templates/example.toml` and the [format 1.2 reference](https://algspec.org/formats/1.2/) for the complete sections. The starter is intentionally incomplete.
+1. Copy `templates/starter.toml` to `<id>-<version>.toml`. Use `templates/example.toml` and the [format 1.2 reference](https://algspec.org/formats/1.2/) for the complete sections. The starter is intentionally incomplete. Add practical `[discovery]` problem phrases/search terms, register only claims established by the contract in `[capabilities]` (omission is unknown, never false), and add confirmed `[[relations]]` using the twelve 1.2 kinds with exact `entry` IDs, reasons, conditions and citations. Prefer a reviewed link-only PATCH (e.g. `1.0.0` → `1.0.1`) when connecting an already published release; never edit old bytes.
 2. Put the draft at `contrib/<id>-<version>.toml`. Keep the header identity equal to the filename. Do not add or edit files under `entries/` in a contribution pull request.
 3. The offline validator scans `entries/` only. To check a draft locally, temporarily place a copy at `entries/<id>/<id>-<version>.toml`, run the validator from the repository root (after `pnpm install --frozen-lockfile`), then remove the temporary copy before committing:
 
@@ -46,6 +48,7 @@ Unsure whether a defect comes from the TOML or the renderer? Open it in either r
 - Every operation needs at least one check other than `review` or `benchmark` and one `[[performance]]` scenario. Each measured or published scenario requires observations; judgment scenarios forbid numeric observations. Analytical estimates must not be labeled measured.
 - Use fixture JSON strings for portable cases. Integer tokens outside ±9007199254740991 must be encoded as strings. Duplicate object keys are invalid.
 - Keep `pitfalls` specific. Record actual implementation mistakes and how to avoid them.
+- Search by title/alias in the website relationship picker, confirm the permanent ID, and preview the reverse label before proposing a connection. Prose mentions are suggestions only and never become links automatically. Unfamiliar task IDs remain provisional pending review; request a capability registration with a Boolean definition and applicable task IDs rather than repurposing an existing key.
 
 ## Reporting security or private material
 

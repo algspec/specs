@@ -195,96 +195,11 @@ This table is a typed map, the sole exception to the closed list of field names.
 
 A true value affirms the defined proposition under the stated contract. False denies it. Absence supplies no evidence either way. If a value depends on a mode or parameter and the definition does not resolve that distinction, omit the key and explain the conditions in `assessment.selection_advice`. A declaration describes the specified variant. It cannot expand its contract.
 
-For example, a conventional insert-only Bloom filter with compatible bitwise union could declare the following.
+#### Capability registry
 
-```toml
-[discovery]
-problems = ["Avoid reading a disk block when a key is definitely absent"]
-search_terms = ["negative lookup optimization", "probabilistic set"]
-common_applications = ["Database storage engines", "Web crawlers"]
+Use [AlgSpec-Capabilities-1.0.0.md](AlgSpec-Capabilities-1.0.0.md) for the independently versioned definitions, applicable tasks, examples and interpretation guidance. Its companion [capabilities.json](capabilities.json) supplies the machine-readable registrations. Edition 1.0.0 is the baseline for this format. Record the exact registry release used for catalog checks in the build manifest. Compatible vocabulary additions require no change to this format or existing files.
 
-[capabilities]
-supports_insertion = true
-supports_deletion = false
-supports_incremental_construction = true
-false_positives = true
-false_negatives = false
-requires_original_keys = false
-supports_merge = true
-```
-
-#### Initial capability vocabulary
-
-Each row below registers one Boolean proposition. Evaluate it for the specified variant under valid inputs and documented limits. A capability can apply across unrelated implementations. Declare only those that help a reader choose and that the contract or procedure establishes. Omit claims that are unknown, conditional without a single answer, or irrelevant.
-
-**Task scopes.** The scope names below abbreviate sets of task IDs for this document only. Expand the listed scopes into the union of their task IDs, remove duplicates and use those IDs in the registry and taxonomy export. A match to any one ID suffices after task synonym resolution. Scope names are neither TOML fields nor additional task IDs. A scope does not make every capability meaningful to every member.
-
-| Scope | Applicable task IDs |
-|---|---|
-| Membership | `approximate-membership` |
-| Ranges | `range-query` |
-| Summaries | `quantile-estimation`, `latency-monitoring`, `stream-summarization`, `distinct-counting`, `cardinality-estimation`, `set-union` |
-| Ordered access | `ordered-iteration`, `ordered-map`, `range-scan`, `prefix-search`, `bitmap-indexing` |
-| Cache policies | `caching`, `cache-admission`, `cache-eviction`, `cache-replacement`, `cache-management` |
-| Sequences | `sorting`, `selection`, `pattern-matching`, `substring-search`, `set-intersection` |
-| Keyed storage | `membership`, `dictionary`, `key-value-lookup`, `ordered-map`, `bitmap-indexing` |
-| Text search | `pattern-matching`, `substring-search`, `prefix-search` |
-| Graph queries | `graph-traversal`, `shortest-path`, `reachability` |
-
-##### Membership, summaries, ordered access and caches
-
-| Key | Applies to | Question |
-|---|---|---|
-| supports_insertion | Membership | Can a ready structure accept another key without rebuilding the entire structure? |
-| supports_deletion | Membership | Can a caller remove a known present key while preserving guarantees for remaining keys without a full rebuild? |
-| supports_incremental_construction | Membership | Can the builder consume a single pass of arrivals without retaining or replaying the entire key set or its per-key fingerprints? |
-| false_positives | Membership | Can a query for an absent key report presence? |
-| false_negatives | Membership | Can a query for a present key report absence? |
-| requires_original_keys | Membership | Must the structure retain or access stored original keys to answer queries? The query argument itself is excluded. |
-| supports_merge | Membership, Summaries | Can two compatible summaries form a summary of their union with the stated guarantees without replaying keys? Document compatibility and capacity limits. |
-| supports_arbitrary_ranges | Ranges | Can a caller choose any valid interval independently for each query? |
-| returns_position | Ranges | Does the result include a position of the selected element? |
-| supports_ordered_iteration | Ordered access | Can the structure enumerate stored keys in sorted order without a separate sort? |
-| supports_variable_size_entries | Cache policies | Can one policy instance account for entries whose sizes or costs differ? |
-
-##### Input access and working storage
-
-| Key | Applies to | Question |
-|---|---|---|
-| supports_single_pass | Sequences, Ranges, Summaries, Text search | Can the method complete its result in one forward pass over each primary input without rewinding it? Report any buffering separately. |
-| requires_known_length | Sequences, Ranges, Summaries, Text search | Must the caller supply the total number of input items before processing starts? A window width or capacity bound alone does not count. |
-| supports_chunked_input | Sequences, Ranges, Summaries, Text search | Can the caller supply arbitrary successive chunks, including empty chunks, and obtain a result valid for their concatenation without assembling the entire input first? |
-| supports_early_output | Sequences, Ranges, Text search, Graph queries | Can the method emit a final part of the requested answer before input or traversal ends, without later revision? Exclude provisional estimates and progress reports. |
-| preserves_input | Sequences, Ranges, Text search, Graph queries | Does the procedure guarantee that caller-owned input contents remain unchanged throughout execution? Exclude stream cursor movement and explicitly designated work buffers. |
-| constant_auxiliary_space | Sequences, Ranges, Text search, Graph queries | Is worst-case auxiliary storage bounded by a constant number of machine words independent of input size and all variable parameters? Count recursion, buffers and temporary copies. Exclude input and required output only. |
-
-##### Queries, updates and execution
-
-| Key | Applies to | Question |
-|---|---|---|
-| supports_batch_queries | Membership, Keyed storage, Ordered access, Ranges, Graph queries, Summaries | Does a defined operation accept multiple queries together and associate each answer with its query? A caller-written loop does not qualify. |
-| supports_repeated_queries | Membership, Keyed storage, Ordered access, Ranges, Graph queries, Summaries | Can a prepared structure answer successive queries without reconstruction or consumption of its prepared state? |
-| supports_point_updates | Ranges, Keyed storage, Ordered access | Can one existing value be changed by key or position while retaining query guarantees without a full rebuild? |
-| supports_range_scan | Ordered access, Keyed storage, Ranges | Can a caller enumerate records in a specified key or position interval without scanning all preceding records? An aggregate alone does not qualify. |
-| supports_expiration | Cache policies, Summaries, Keyed storage | Can the method retire contributions according to a documented age or window rule without a full rebuild or caller-supplied list of expired items? |
-| supports_checkpoint_resume | Summaries, Text search, Ranges, Graph queries, Cache policies | Can the caller save specified state at a documented boundary and resume from it with the same guarantees without replaying the processed prefix? |
-| supports_concurrent_reads | Membership, Keyed storage, Ordered access, Ranges, Graph queries, Summaries | Does the contract allow simultaneous queries on one prepared instance without caller-side serialization while no writer is active? |
-| supports_custom_order | Sequences, Ordered access, Ranges | Can the caller supply a comparison order that governs the result, subject to documented ordering laws, without first recoding the input? |
-
-##### Pattern matching
-
-| Key | Applies to | Question |
-|---|---|---|
-| supports_overlapping_matches | Text search | Can the method report every occurrence even when two matches share input positions? |
-| supports_multiple_patterns | Text search | Can a single search operation match a supplied collection of patterns against the same input and identify which patterns matched? |
-
-##### Interpreting the claims
-
-- **Merge.** Preserve the task’s union semantics. Set union collapses duplicate keys. A quantile summary combines observations with multiplicity, so two equal latencies from distinct events count twice. State any disjointness, seed, precision, capacity and error requirements. Combining two reported percentiles alone does not establish merge support. A valid merged summary may differ internally from a single-pass summary.
-- **Ordered iteration.** Use the declared order, including its duplicate rules. A bitmap can enumerate set positions in increasing order. Unordered iteration followed by a caller-side sort does not qualify. Ordered iteration alone makes no promise about seeking to an interval boundary.
-- **Variable-size entries.** Identify the accounting unit and explain how weight affects admission, eviction or capacity. A cache that stores differently sized payloads but charges one slot per item and ignores cost answers false. An external size-aware wrapper does not change the policy’s answer.
-- **Independent dimensions.** A one-pass reader can buffer all input. A rolling window can produce early results while retaining storage proportional to its width. Neither fact establishes constant auxiliary space. A streaming classification alone establishes none of these individual claims.
-- **Scope and evidence.** If several supported tasks yield conflicting answers for one key, omit the key and explain the difference in selection advice. Use the existing classification fields for execution modes and properties such as stability. Cite the relevant operation, invariant or cost analysis in the surrounding specification when the answer may surprise a reader.
+The format governs the map syntax and Boolean semantics. The registry governs key meanings and task eligibility. Do not add a registry version field to the TOML. Use the registry selected by the catalog for admission and preserve historical interpretation when displaying older releases. Appendix A illustrates a declaration.
 
 A catalog must register each published key with one stable definition and one or more applicable task IDs. At least one applicable task must match the entry after task synonym resolution. Reuse a key across tasks only with identical semantics. Introduce a new name for a changed meaning. Validate syntax offline. An unregistered or inapplicable key blocks admission until the vocabulary or entry is corrected. Registrations may accompany the submission. Readers must preserve unfamiliar well-formed keys and avoid guessing their meaning.
 
@@ -769,11 +684,7 @@ Also test the positive branches. A measured scenario becomes structurally valid 
 | Supply an empty discovery table, repeat a phrase in one array or add an unknown discovery field | Reject file |
 | Set returns_position to the string "true" or use a hyphenated capability key | Reject file |
 | Add an unfamiliar well-formed boolean key | Valid offline. Require applicable registration for publication. |
-| Register supports_merge for each Summaries task and combine two partitions containing equal latency observations | All six task IDs resolve. For quantiles preserve both observations under the stated merge guarantees. |
-| Set supports_ordered_iteration on a prefix-search entry that requires a separate sort | Registration applies. A true claim fails technical review. |
-| Compare two cache-eviction policies with different payload sizes, one charging slots and one charging bytes | If the first ignores all weights and costs, expect false for the first and true for the second. |
-| Export supports_batch_queries for overlapping scopes | Include ordered-map once and omit scope labels. |
-| Process a sequence once while copying all items into a temporary array | Single-pass can be true while constant auxiliary space is false. |
+| Validate against the selected capability registry | Resolve task synonyms, check applicability and run the registry’s acceptance fixtures separately. |
 | Filter for supports_arbitrary_ranges = false with a true, a false and a missing value | Only the explicit false matches |
 | Add compared-with without sources or with a missing local source ID | Reject file |
 | Repeat a kind and entry with a different target spelling | Reject file |

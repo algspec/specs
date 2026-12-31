@@ -537,3 +537,25 @@ test("catalog supersession orientation coalesces both spellings and rejects cycl
   CatalogValidator.validate(root, cycle, cycleFindings, false);
   assert.equal(hasCode(cycleFindings, "supersession-cycle", "publication"), true);
 });
+
+test("legacy format 1.0 remains readable without format_url and canonical_url", (t) => {
+  const fixture = createFixture(t);
+  const legacy = fixture.inspect("sliding-argmax-deque", "1.0.1", (text) =>
+    text
+      .replace('format = "1.1"', 'format = "1.0"')
+      .split("\n")
+      .filter((line) => !line.startsWith("format_url =") && !line.startsWith("canonical_url ="))
+      .join("\n"),
+    { forPublication: true },
+  );
+  assert.equal(legacy.release?.identity.format, "1.0");
+  assert.equal(noBlocking(legacy.findings), true, JSON.stringify(legacy.findings.items, null, 2));
+  const upgradedWithOldUrl = fixture.inspect("sliding-argmax-deque", "1.0.1", (text) =>
+    text
+      .replace('format = "1.1"', 'format = "1.0"')
+      .split("\n")
+      .filter((line) => !line.startsWith("format_url ="))
+      .join("\n"),
+  );
+  assert.equal(hasCode(upgradedWithOldUrl.findings, "unknown-key"), true);
+});

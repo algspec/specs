@@ -1,13 +1,16 @@
 // Converts validated releases, catalog decisions and resolved routes into the website snapshot.
 // Not responsible for validation, inventory policy or HTML rendering.
 // Invoked by the CLI after every validation and inventory check has passed.
+import { createHash } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { CatalogValidator } from "./catalog-validator.js";
 import { Inventory } from "./inventory.js";
 import { compareOrdinal } from "./ordering.js";
 
-const SCHEMA_VERSION = 1;
+const SCHEMA_VERSION = 2;
+const EXPORT_CONTRACT_REVISION = "website-design-1.4";
+const DISCOVERY_SCHEMA = "1.0";
 const INT32_MIN = -2147483648;
 const INT32_MAX = 2147483647;
 
@@ -85,7 +88,14 @@ function noticesNode(notices) {
   });
 }
 
-function buildReleaseNode(release, decisions) {
+function resolveTasks(taxonomy, release) {
+  const tasks = Array.isArray(release.raw.classification?.tasks)
+    ? release.raw.classification.tasks.filter((task) => typeof task === "string")
+    : [];
+  return [...new Set(tasks.map((task) => taxonomy.resolveTask(task)))];
+}
+
+function buildReleaseNode(release, decisions, taxonomy) {
   const integerPointers = [];
   const document = toJson(release.raw, "", integerPointers);
   const effectiveStatus = CatalogValidator.effectiveStatus(release, decisions);
@@ -99,7 +109,10 @@ function buildReleaseNode(release, decisions) {
     effectiveStatus,
     updated: release.identity.updated,
     license: release.identity.license,
-    canonicalUrl: release.identity.canonicalUrl,
+    canonicalUrl:
+      release.identity.canonicalUrl ||
+      `https://algspec.org${Inventory.publicPath(release.identity.id, release.identity.version)}`,
+    canonicalUrlSuppliedByCatalog: release.identity.canonicalUrl === "",
     formatUrl: release.identity.formatUrl,
     sourcePath: release.sourcePath,
     fileName: release.identity.fileName,
@@ -110,6 +123,11 @@ function buildReleaseNode(release, decisions) {
     sha256: release.sha256,
     notices: noticesNode(notices),
     integerPointers,
+    resolvedTasks: taxonomy
+      ? resolveTasks(taxonomy, release)
+      : Array.isArray(release.raw.classification?.tasks)
+        ? [...new Set(release.raw.classification.tasks.filter((task) => typeof task === "string"))]
+        : [],
     document,
   };
 }
@@ -151,14 +169,15 @@ function buildCatalogNode(decision, releases) {
   };
 }
 
-function build(releases, decisions, specsCommit) {
+function build(releases, decisions, specsCommit, options = {}) {
+  const { taxonomy = null, discovery = null, websiteCommit = "unknown" } = options;
   const orderedReleases = [...releases.values()].sort((left, right) => {
     const idOrder = compareOrdinal(left.identity.id, right.identity.id);
     if (idOrder !== 0) return idOrder;
     return -compareVersions(left.identity.version, right.identity.version);
   });
   const releaseNodes = orderedReleases.map((release) =>
-    buildReleaseNode(release, decisions),
+    buildReleaseNode(release, decisions, taxonomy),
   );
   const orderedDecisions = [...decisions.values()].sort((left, right) =>
     compareOrdinal(left.id, right.id),
@@ -166,20 +185,46 @@ function build(releases, decisions, specsCommit) {
   const catalogNodes = orderedDecisions.map((decision) =>
     buildCatalogNode(decision, releases),
   );
-  return {
+  const snapshotId = createHash("sha256")
+    .update(`${EXPORT_CONTRACT_REVISION}\0${specsCommit}\0${websiteCommit}`)
+    .digest("hex");
+  const base = {
     schemaVersion: SCHEMA_VERSION,
+    snapshot: snapshotId,
     apiVersion: "v1",
+    discoverySchema: DISCOVERY_SCHEMA,
     specsRepository: "algspec/specs",
     websiteRepository: "algspec/website",
     specsCommit,
-    validatorVersion: "1.0.0",
+    websiteCommit,
+    validatorVersion: "1.1.0",
     format: {
       edition: "1.2",
       url: "https://algspec.org/formats/1.2/",
     },
+    capabilityRegistryVersion: taxonomy?.capabilitiesVersion ?? null,
+    termsVersion: taxonomy?.termsVersion ?? null,
     releases: releaseNodes,
     catalog: catalogNodes,
   };
+  if (discovery !== null) {
+    return {
+      ...base,
+      taxonomy: {
+        termsVersion: taxonomy?.termsVersion ?? null,
+        capabilitiesVersion: taxonomy?.capabilitiesVersion ?? null,
+        terms: discovery.terms,
+        capabilities: discovery.capabilities,
+      },
+      tasks: discovery.tasks,
+      taskSynonyms: discovery.taskSynonyms,
+      relationships: discovery.relationships,
+      suggestions: discovery.suggestions,
+      overlays: discovery.overlays,
+      reports: discovery.reports,
+    };
+  }
+  return base;
 }
 
 function write(directory, snapshot) {

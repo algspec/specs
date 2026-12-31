@@ -12,8 +12,12 @@ A release is a specific immutable TOML file. An editorial recommendation is a se
 | `entries/<id>/<id>-<version>.toml` | One file per release. The directory, filename and `[spec]` identity must agree. |
 | `catalog/<id>.json` | Editorial selection (`recommended_version` or null, optional `preview_version`) and dated notices. |
 | `formats/1.1/` | Algorithm Specification 1.1 standard and stable format reference source. |
-| `formats/1.2/` | Algorithm Specification 1.2 standard and stable format reference source. |
-| `guides/` | Editor-maintained problem guides rendered by the website. |
+| `formats/1.2/` | Algorithm Specification 1.2 standard, capability reference and machine-readable capability registry snapshot. |
+| `capabilities/1.0/` | AlgSpec Capabilities 1.0.0 reference document. |
+| `taxonomy/terms.json` | Controlled vocabulary: preferred task/domain/technique/input/tag terms, labels, definitions, ID synonyms and search phrases. |
+| `taxonomy/capabilities.json` | Capability registry: stable Boolean questions and applicable preferred task IDs. |
+| `catalog/overlays/` | Optional reviewed editorial links for immutable historical releases awaiting a PATCH; retired automatically once an equivalent authored link is published. |
+| `guides/` | Editor-maintained problem guides rendered by the website and linked bidirectionally with task pages. |
 | `needs/open-tasks.json` | Genuine open editorial requests; the website rotates one on the homepage. |
 | `templates/` | Intentionally incomplete starter, complete example and authoring walkthrough. |
 | `validator/` | Node.js CLI: offline validation, inventory protection and snapshot export. |
@@ -31,7 +35,7 @@ pnpm install --frozen-lockfile
 node validator/cli.js validate .
 ```
 
-The validator scans `entries/` only; `contrib/` is a staging area and is not validated or published. It parses TOML, dispatches on the quoted `format` (`1.1` or `1.2`), checks the closed schema, references, evidence/status rules, fixtures and catalog eligibility. It never executes pseudocode, runs contributor code or fetches a URL. Every run is offline and deterministic.
+The validator scans `entries/` only; `contrib/` is a staging area and is not validated or published. It parses TOML, dispatches on the quoted `format` (`1.0`, `1.1` or `1.2`), checks the closed schema, references, evidence/status rules, fixtures and catalog eligibility. For 1.2 collections it also validates controlled-vocabulary synonyms, capability registration and task applicability, editorial overlays, relationship targets/cycles and emits discovery diagnostics/reports. Legacy 1.0/1.1 files retain their own schemas, bytes and public paths. It never executes pseudocode, runs contributor code or fetches a URL. Every run is offline and deterministic.
 
 A contributor changing only wording can use the [website contribution guide](https://algspec.org/contribute/) or the issue forms without cloning the repository or installing frontend tools.
 
@@ -50,7 +54,7 @@ node validator/cli.js validate . \
   --inventory ../website/inventory/published-releases.json
 ```
 
-The snapshot schema is versioned separately from the TOML format edition and the public catalog API version. The website rejects unknown snapshot schema versions. The trusted byte inventory lives in the protected website repository (`inventory/published-releases.json`), outside any specs pull request, so a proposal cannot whitelist changed bytes. Pass `--inventory` when validating a proposed collection against that trusted baseline.
+The snapshot schema (version 2) is versioned separately from the TOML format edition, capability registry version and public catalog API version. It includes the validated releases, catalog decisions, resolved taxonomy, tasks, relationship graph, suggestions, overlays and editorial discovery/change reports plus one reproducible snapshot identifier. The website rejects unknown snapshot schema versions. The trusted byte inventory lives in the protected website repository (`inventory/published-releases.json`), outside any specs pull request, so a proposal cannot whitelist changed bytes. Pass `--inventory` when validating a proposed collection against that trusted baseline.
 
 ## Publishes release bytes, not edits
 
@@ -69,12 +73,17 @@ The website publishes these routes under `https://algspec.org`:
 | Route | Contract |
 |---|---|
 | `/specs/<id>/` | Current HTML page: recommendation or explanation of its absence, plus history. |
-| `/specs/<id>/<version>/` | Exact release page with current notices, stable anchors and download links. |
+| `/specs/<id>/<version>/` | Exact release page with current notices, stable anchors, discovery/capabilities metadata and download links. |
 | `/specs/<id>-<version>.toml` | HTTP 200 original bytes; `Content-Type: application/toml`, attachment filename and immutable caching. |
 | `/specs/<id>.toml` | HTTP 302 to the recommended versioned file, or HTTP 404 with `no-store` when no recommendation exists. |
-| `/formats/1.1/` | Field reference for format 1.1. |
+| `/formats/1.2/` | Field, capability and relationship reference for current format 1.2 (1.1 and 1.0 remain). |
+| `/tasks/`, `/tasks/<task-id>/` | Problem task directory and task pages with capability filters; accepted task ID synonyms redirect to preferred pages. |
+| `/compare/<id-1>/<id-2>/` | Canonical current comparison for two to four method IDs rendered by the sealed Pages Worker. |
+| `/compare/?a=id@version&b=…` | Exact comparison selection retaining displayed versions and notices. |
+| `/catalog.json`, `/relationships.json`, `/tasks.json`, `/taxonomy.json` | Compact discovery indexes (schema 1.0) sharing one snapshot identifier. |
 | `/data/v1/catalog.json` | Machine catalog index (API v1; independent of format edition). |
-| `/data/v1/<id>/<version>.json` | Parsed release plus separate site metadata and `integerPointers`. |
+| `/data/v1/<id>/<version>.json` | Parsed release plus separate site metadata, `integerPointers` and snapshot identifier. |
+| `/data/v1/compare/<id>.json` | Build-owned current comparison record for one method, including unavailable records. |
 
 TOML integers are exported as decimal strings with JSON Pointer paths so signed 64-bit values survive JSON consumers. Fixture JSON strings stay unchanged in parsed release data; decoded copies are available as derived `cases.jsonl`. Always verify a digest against the original versioned TOML.
 
