@@ -106,12 +106,19 @@ All arrays of records with an id field require unique IDs within that array. IDs
 | human_review | R | BlankDate | Latest successful human review, or `""`. |
 | language | R | Line | Two or three lowercase ASCII letters, optionally followed by a hyphen and two uppercase ASCII letters. Syntax only, e.g. en or pt-BR. |
 | updated | R | Date | Date of this revision. |
-| authors | R | Line[] | Named people, teams or organizations accountable for this entry. |
+| authors | R | Line[] | AI models and people who wrote this specification, one author per string. List the primary AI author first. |
 | license | R | Line | One catalog license label matching `[A-Za-z0-9][A-Za-z0-9.+-]{0,95}` in full. Syntax does not establish permissions. |
 | origin | R | Text | Original derivation, attribution or summary of how the variant was obtained. |
 | maintainers | O | Line[] | Current contacts by public name or handle. |
 | change | O | Text | Changes since the preceding release and their impact. |
 | withdrawal | C | Text | Required only for withdrawn. Explain the reason and recommended action. |
+
+### Crediting specification authors
+
+In `spec.authors`, credit the AI model or models that wrote the specification as primary authors, followed by any human coauthors. Avoid collective labels such as `AlgSpec contributors`. Use one of two forms for each entry.
+
+- **AI model.** Give the full model name, including provider and version, followed by the reasoning level used in parentheses, for example `OpenAI GPT Astra 6.3 (medium)`.
+- **Human.** Give the person's name and, if they choose to share it publicly, their email address in angle brackets, for example `Carlos Reyes <carlos@example.com>`. The name alone, `Carlos Reyes`, is sufficient.
 
 ### Choosing an algorithm ID
 
@@ -795,7 +802,7 @@ independent_ai_review = ""
 human_review = ""
 language = "en"
 updated = "2026-12-30"
-authors = ["AlgSpec example editors"]
+authors = ["OpenAI GPT Astra 6.3 (medium)", "Carlos Reyes"]
 license = "CC0-1.0"
 origin = "Illustrative derivation from the dominance argument in method.correctness."
 
