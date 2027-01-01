@@ -29,7 +29,10 @@ Unsure whether a defect comes from the TOML or the renderer? Open it in either r
 
 ## Adding a release
 
-1. Copy `templates/starter.toml` to `<id>-<version>.toml`. Use `templates/example.toml` and the [format 1.3 reference](https://algspec.org/formats/1.3/) for the complete sections. The starter is intentionally incomplete. Add practical `[discovery]` problem phrases and search terms. Choose keys from the [capability directory](https://algspec.org/capabilities/). Declare only claims established by the contract in `[capabilities]`. Omission means unknown. Add confirmed `[[relations]]` using the twelve 1.3 kinds with exact `entry` IDs, reasons, conditions and citations. Prefer a link-only PATCH (e.g. `1.0.0` → `1.0.1`) when connecting an already published release; never edit old bytes.
+1. Copy `templates/starter.toml` to `<id>-<version>.toml`. Use `templates/example.toml` and the [current format reference](https://algspec.org/formats/latest/) for the complete sections. The starter is intentionally incomplete. Add practical `[discovery]` problem phrases and search terms. Check each key and its applicable tasks in the [current capability reference](https://algspec.org/capabilities/latest/). Declare only claims established by the contract in `[capabilities]`. Omission means unknown. Add confirmed `[[relations]]` using the twelve 1.3 kinds with exact `entry` IDs, reasons, conditions and citations. Prefer a link-only PATCH (e.g. `1.0.0` → `1.0.1`) when connecting an already published release; never edit old bytes.
+
+   Use the [field rules for `format_url`](https://algspec.org/formats/latest/#field-spec-format-url) to check the header. Keep the exact edition URL in the TOML. The `latest` links follow the selected editions as they change.
+
 2. Put the draft at `contrib/<id>-<version>.toml`. Keep the header identity equal to the filename. Do not add or edit files under `entries/` in a contribution pull request.
 3. The offline validator scans `entries/` only. To check a draft locally, temporarily place a copy at `entries/<id>/<id>-<version>.toml`, run the validator from the repository root (after `pnpm install --frozen-lockfile`), then remove the temporary copy before committing:
 

@@ -2,6 +2,12 @@
 
 `starter.toml` is intentionally incomplete and is labeled as a starter. It will not pass the validator until every required section is authored. `example.toml` is the complete, validated sliding argmax example from Appendix A of the 1.3 standard.
 
+## References for new releases
+
+- Look up fields in the [current format reference](https://algspec.org/formats/latest/) or download the [full standard](https://algspec.org/formats/latest/Algorithm-Specification.md).
+- Check the [current capability reference](https://algspec.org/capabilities/latest/) for key definitions and applicable tasks. The [Markdown guide](https://algspec.org/capabilities/latest/AlgSpec-Capabilities.md) includes examples. Tools can read the [JSON registry](https://algspec.org/capabilities/latest/capabilities.json).
+- Keep the numbered URL matching `spec.format` in [`spec.format_url`](https://algspec.org/formats/latest/#field-spec-format-url). Save the versioned download URLs when you need to reproduce a check.
+
 ## Authoring sequence
 
 1. Choose the permanent algorithm ID and intended release version once. Use the established algorithm name spelled out in lowercase with hyphens and meaningful semantic qualifiers, at most 64 characters total; keep common abbreviations in `classification.aliases`. Reuse a published ID for later releases and preserve published IDs, including legacy acronyms. The release filename is `<id>-<version>.toml`, and `spec.canonical_url` is `https://algspec.org/specs/<id>-<version>.toml`.
