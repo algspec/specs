@@ -1,0 +1,22 @@
+{
+  "schemaVersion": 1,
+  "slug": "cache-eviction",
+  "title": "How to choose a cache eviction policy",
+  "summary": "Compare S3-FIFO and Window TinyLFU for a cache that serves both frequently reused keys and long scans of one-off requests.",
+  "sections": [
+    {
+      "heading": "What happens after a scan?",
+      "body": "Suppose four keys receive most requests. A batch job then reads a thousand different keys once each. When the next request for a popular key arrives, is it still in the cache? Record misses during the scan and during the recovery period separately. An average over the whole day can hide the cost of rebuilding the working set."
+    },
+    {
+      "heading": "Choose what to remember",
+      "body": "S3-FIFO gives new objects a short trial and remembers recently evicted keys in a ghost queue. Try it when moving objects on every hit is expensive. Window TinyLFU gives new keys a trial too, then uses recent frequency estimates to decide which keys deserve space in the main cache. Test how quickly those estimates adapt when the popular keys change."
+    },
+    {
+      "heading": "Compare under the same memory budget",
+      "body": "Replay the same request trace against both policies and your current cache. First give each the same number of slots. Then include the memory used by ghost keys, frequency counters and indexes in a fixed byte budget. Compare hit rate, time spent fetching misses and tail latency. Both linked specifications assume equal-size entries. If objects vary widely in size, account for that difference before using the results."
+    }
+  ],
+  "tasks": ["cache-management", "caching", "cache-eviction"],
+  "entryIds": ["simple-scalable-fifo", "window-tiny-least-frequently-used"]
+}
