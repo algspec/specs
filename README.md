@@ -4,6 +4,8 @@ This repository owns the AlgSpec collection: release TOML files, editorial catal
 
 A release is a specific immutable TOML file. An editorial recommendation is a separate catalog decision that can change without modifying that file. Reading and reuse need no GitHub account; contributing through issues or pull requests does.
 
+For a new release, start with the [authoring walkthrough](templates/README.md), the [current format reference](https://algspec.org/formats/latest/) and the [current capability reference](https://algspec.org/capabilities/latest/). Use the [capability directory](https://algspec.org/capabilities/) to browse keys and earlier editions.
+
 ## Repository map
 
 | Path | Purpose |
@@ -13,7 +15,7 @@ A release is a specific immutable TOML file. An editorial recommendation is a se
 | `catalog/<id>.json` | Editorial selection (`recommended_version` or null, optional `preview_version`) and dated notices. |
 | `formats/1.1/` | Algorithm Specification 1.1 standard and stable format reference source. |
 | `formats/1.2/` | Algorithm Specification 1.2 standard (previous edition). |
-| `formats/1.3/` | Algorithm Specification 1.3 standard (current edition). |
+| `formats/1.3/` | Algorithm Specification 1.3 standard. |
 | [`capabilities/1.0.0/`](capabilities/1.0.0/) | AlgSpec Capabilities reference and frozen JSON registry shared by formats 1.2 and 1.3. |
 | `taxonomy/terms.json` | Controlled vocabulary: preferred task/domain/technique/input/tag terms, labels, definitions, ID synonyms and search phrases. |
 | `taxonomy/capabilities.json` | Working registry used by the validator for Boolean questions and applicable task IDs. |
@@ -32,7 +34,7 @@ The [format standard](formats/latest/Algorithm-Specification.md), [capability re
 
 ## Releasing a capability edition
 
-Edit `taxonomy/capabilities.json` and bump its version using the [registry versioning rules](capabilities/1.0.0/AlgSpec-Capabilities-1.0.0.md#maintaining-the-registry). Copy the resulting file into a new `capabilities/<version>/` directory alongside `AlgSpec-Capabilities-<version>.md`. Keep the numbered topic headings and key tables in the reference so the website can group the definitions. Run `pnpm test` to check the copy and definitions. Preserve earlier editions and the baseline links in existing format standards. Compatible additions require no changes to published TOML.
+Edit `taxonomy/capabilities.json` and bump its version using the [registry versioning rules](capabilities/latest/AlgSpec-Capabilities.md#maintaining-the-registry). Copy the resulting file into a new `capabilities/<version>/` directory alongside `AlgSpec-Capabilities-<version>.md`. Keep the numbered topic headings and key tables in the reference so the website can group the definitions. Run `pnpm test` to check the copy and definitions. Preserve earlier editions and the baseline links in existing format standards. Compatible additions require no changes to published TOML.
 
 ## Offline use
 
@@ -91,7 +93,7 @@ The website publishes these routes under `https://algspec.org`:
 | `/specs/<id>.toml` | HTTP 302 to the recommended versioned file, or HTTP 404 with `no-store` when no recommendation exists. |
 | `/formats/latest/`, `/formats/latest/Algorithm-Specification.md` | HTTP 302 to the selected format page and its `standard.md`. |
 | `/capabilities/latest/`, `/capabilities/latest/AlgSpec-Capabilities.md`, `/capabilities/latest/capabilities.json` | HTTP 302 to the selected capability page, reference and registry. All latest redirects use `Cache-Control: no-store`. |
-| `/formats/1.3/` | Field and relationship reference for current format 1.3 (1.2, 1.1 and 1.0 remain). |
+| `/formats/1.3/` | Field and relationship reference for format 1.3 (1.2, 1.1 and 1.0 remain). |
 | `/capabilities/` | Current capability directory and links to released editions. |
 | `/capabilities/<version>/` | Edition reference with `capabilities.json` and `AlgSpec-Capabilities-<version>.md` downloads. Format 1.2 and 1.3 download URLs continue to serve edition 1.0.0. |
 | `/tasks/`, `/tasks/<task-id>/` | Problem task directory and task pages with capability filters; accepted task ID synonyms redirect to preferred pages. |
