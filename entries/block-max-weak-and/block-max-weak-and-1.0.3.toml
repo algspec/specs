@@ -1,0 +1,493 @@
+[spec]
+format = "1.3"
+format_url = "https://algspec.org/formats/1.3/"
+id = "block-max-weak-and"
+version = "1.0.3"
+canonical_url = "https://algspec.org/specs/block-max-weak-and-1.0.3.toml"
+title = "Block-Max WAND"
+summary = "Retrieve the exact top K matching documents from sorted inverted lists. Global score bounds identify the next possible winner. Local block bounds let the search skip entire document intervals once the worst retained hit is strong enough."
+status = "published"
+independent_ai_review = ""
+human_review = ""
+language = "en"
+updated = "2027-01-01"
+change = "Updated specification authors to follow Algorithm Specification 1.3 credit guidance. No changes to algorithm behavior."
+authors = ["OpenAI GPT Astra 6.3 (medium)", "Carlos Reyes"]
+license = "CC0-1.0"
+origin = "Derived from Ding and Suel's Block-Max WAND. WAND expands to Weak AND. This variant aligns all lagging cursors before testing a common block interval. It fixes a tie order and a floating-point reduction order. The supplied Mallia and Porciani poster describes an optional longer-skipping extension."
+
+[classification]
+kind = "algorithm"
+domains = ["information-retrieval", "search-engines"]
+tasks = ["top-k-retrieval", "ranked-search", "disjunctive-query"]
+techniques = ["dynamic-pruning", "inverted-index", "upper-bounds", "priority-queue"]
+inputs = ["posting-lists", "query-terms"]
+access = ["in-memory", "sequential", "random-access"]
+execution = ["serial"]
+properties = ["deterministic", "exact"]
+aliases = ["Block-Max Weak AND", "BMW", "BlockMax WAND"]
+tags = ["bm25", "document-at-a-time", "full-text-search"]
+resources = ["cpu", "bandwidth", "latency", "memory"]
+maturity = "established"
+
+[discovery]
+problems = ["Return the top K highest-scoring documents for a search query without scoring every match", "Skip large ranges of sorted posting lists that cannot enter the current results", "Run exact ranked retrieval over inverted indexes with early score bounds"]
+search_terms = ["top-k document retrieval", "dynamic pruning search", "block-level score bounds", "weak and query evaluation", "BM25 top results engine"]
+common_applications = ["Search engine first result pages", "Full-text search over inverted indexes", "Log and document search where only top hits matter"]
+
+[assessment]
+applications = [
+  "Interactive lexical search where a small first page is sufficient and a few strong matches can establish a high threshold early.",
+  "Inverted indexes with separately addressable posting blocks, particularly when high impacts cluster by document ID."
+]
+avoid = [
+  "Queries requiring an exact total match count, all matching facets or all scores. Pruned documents are never enumerated.",
+  "Scorers with negative contributions or unbounded cross-term bonuses unless a separate admissible bound is proved.",
+  "Short lists or very large K where exhaustive merging avoids most metadata and pivot overhead."
+]
+strengths = [
+  "Returns the same ranked hits as exhaustive scoring under the stated score and tie rules.",
+  "A block can be bypassed even when its term has an exceptionally large global maximum elsewhere."
+]
+drawbacks = [
+  "Each block needs addressable metadata. Smaller blocks can increase latency despite saving posting reads.",
+  "Scattered high impacts make many block maxima simultaneously optimistic. A sum of maxima can be unattainable by any one document.",
+  "The baseline repeatedly sums terms in fixed order to keep pruning safe under binary64 arithmetic."
+]
+implementation = "hard"
+difficulty_reason = "Correctness couples cursor movement, block validity intervals, tie handling, heap ordering and rounding. An underestimated bound can silently remove a winner."
+failure_modes = [
+  "Skipping past an inactive cursor's next document loses candidates when a new term begins contributing.",
+  "Reusing maxima after changing the scorer or document statistics can produce plausible but incorrect results.",
+  "Using a zero threshold before filling the heap drops valid zero-score matches."
+]
+supersession = "unknown"
+selection_advice = "Compare exhaustive merging, WAND and Block-Max WAND on the same index and K. Track decoded postings, fully scored documents and elapsed time separately. Include rare queries and the largest supported K."
+
+[[relations]]
+kind = "variant-of"
+target = "Weak AND (WAND)"
+reason = "WAND uses list maxima for pivot selection. Block-Max WAND also tests maxima that expire at specific document boundaries."
+sources = ["ding-suel"]
+
+[[relations]]
+kind = "alternative"
+target = "Exhaustive document-at-a-time retrieval"
+reason = "Exhaustive evaluation visits the full union and can compute exact match counts. It avoids maintaining a second level of score bounds."
+
+[[relations]]
+kind = "alternative"
+target = "Block-Max WAND with longer skipping"
+reason = "Additional skip metadata can bypass several successive blocks when their bounds permit. This entry stops at the first boundary that might invalidate the proof."
+sources = ["longer-skipping"]
+
+[contract]
+inputs = """
+A query supplies K, a nonnegative integer, and q distinct terms in a fixed canonical order. Merge repeated query terms into their effective weights before computing contributions and bounds. Each term has a finite posting list of strictly increasing nonnegative integer document IDs, with one finite nonnegative binary64 contribution per posting. A missing posting contributes zero. Eligible documents are the union of these lists, including explicit zero contributions. Use the same snapshot and ID order across all lists.
+"""
+outputs = "Return the first min(K, number of eligible documents) distinct (document ID, score) pairs sorted by decreasing score, breaking ties by increasing ID. Score is the left-to-right binary64 sum in canonical term order starting at positive zero."
+preconditions = [
+  "The trusted index builder has checked list order, block endpoints, offsets and bounds for this scorer and snapshot. Each block bound dominates all contributions in that block. Each list bound dominates all its block bounds.",
+  "Use round-to-nearest ties-to-even binary64 addition with gradual underflow, without reassociation or excess precision. Canonicalize zero to positive zero. The sum of list bounds must be finite.",
+  "The caller supplies immutable data for the duration of retrieval. All filtering that changes eligibility is reflected in the supplied lists."
+]
+postconditions = ["Return the complete ordered result without modifying postings, bounds or query. No total match count is implied."]
+errors = [
+  "Reject negative or nonintegral K, invalid block size, malformed postings and nonfinite or negative contributions as invalid-input. Validate index properties at construction or import before use.",
+  "Reject a known scorer or snapshot mismatch or a bound below the verified maximum as invalid-bound. Never continue with a known unsafe bound.",
+  "Reject nonfinite accumulation of list bounds as score-overflow before searching. On unreadable data or memory exhaustion fail the query as read-failure or allocation-failure without returning partial hits."
+]
+edge_cases = [
+  "K = 0, no terms or all lists empty yields an empty result. A nonempty list may end with a short block.",
+  "For K greater than the number of matches retain all matches. Equal scores favor the smaller document ID even at the cutoff.",
+  "Represent exhaustion separately from every legal ID. The successor of the maximum legal ID is an end marker, never a wrapped integer."
+]
+freedom = ["Choose the posting codec, block directory lookup, heap representation and cursor ordering implementation while preserving the defined arithmetic and tie order.", "Use larger safe bounds if exact block maxima are expensive. This may increase work."]
+
+[[parameters]]
+id = "block-size"
+type = "integer"
+meaning = "B postings per full block, chosen at index construction. Each list starts its own partition."
+min = 1
+default = 64
+guidance = "Start with 64 for the supplied experiment. Compare against 8 and larger decoder-aligned sizes. Rebuild block metadata whenever the partition changes."
+
+[method]
+state = """
+Partition each list into consecutive groups of B postings. Store the last document ID, maximum contribution and payload location for each block in a directory readable without decoding its payload. Store the maximum of those maxima as the list bound, or zero for an empty list. With query-dependent weights, derive safe effective maxima from the same scoring pipeline before retrieval. Do not assume a maximum for a different query is valid.
+
+Each live term cursor holds its current posting, its block and its list bound. The bounded min-heap uses lexicographic keys (score, -ID) so its root is the worst retained hit. Implement reverse ID comparison directly if negation can overflow. Start empty. Use threshold -1 until the heap contains K hits, then use the root score.
+"""
+steps = """
+1. For valid inputs return immediately if K = 0. Check the sum of list bounds. Position each cursor at its first posting and discard exhausted cursors. At every restart sort live cursors by (current ID, canonical term ordinal). Stop if none remain.
+
+2. Select a WAND pivot. Starting with a zero vector indexed by canonical term ordinal, insert each successive cursor's global bound into its slot. After each insertion recompute the vector sum in canonical order. Stop at the first sum strictly greater than the threshold and call that cursor's ID p. If no such sum exists finish. The pivot can lie inside a group of equal IDs.
+
+3. If the smallest current ID is below p, seek every cursor below p to its first posting at or above p and restart at step 1 without reinitializing. A seek moves forward only. Skip unread blocks whose last ID is less than the target using the directory. Decode from the first remaining unread position until reaching the target or exhausting the list.
+
+4. Otherwise gather ALL cursors at p into G, including those after the pivot position. Let u be the smaller of the successor of the minimum current block end in G and the first current ID outside G. Use the end marker for a missing outside cursor. Sum current block bounds for G in canonical order, taking zeros elsewhere. If the sum is at most the threshold, seek every cursor in G to u and restart. The excluded endpoint u must be reconsidered.
+
+5. Otherwise evaluate p by adding actual contributions in G in canonical order. Insert if the heap is short. When full, replace its root only if the new pair ranks better. Refresh the threshold. Advance every cursor in G once and restart. Never emit the same ID twice.
+
+6. On termination sort retained pairs by decreasing score and increasing ID. Return the resulting sequence.
+"""
+correctness = """
+At the first pivot, every ID below p can match only terms preceding that pivot. Their preceding prefix sum was at most the threshold. Nonnegative contributions and monotone addition in a common order make this an upper bound even with rounding. If no pivot exists the same argument covers all remaining IDs.
+
+After alignment, no cursor outside G can match before u. For each member of G, every posting in [p,u) lies in its current block. Its contribution is therefore bounded componentwise, including gaps. The canonical sum of those bounds dominates every score in the interval. The threshold cannot decrease once full. Every future ID exceeds all IDs already scored, so equal scores lose the tie. Before the heap fills the negative sentinel prevents pruning.
+
+Each iteration either stops or advances at least one cursor. Finite lists imply termination. Heap replacement preserves the best K evaluated pairs. Neither pruning rule discards a pair that can enter this heap, proving equality with exhaustive retrieval.
+"""
+pitfalls = [
+  "Pivot order can differ from term order. Adding bounds in cursor order and scores in query order can underestimate a score. Use the same canonical reduction or prove an outward-rounded alternative.",
+  "A lower-precision bound must round upward relative to the actual stored contribution. A single final nextafter cannot generally repair accumulated error from arbitrary earlier calculations.",
+  "Never add an unbounded phrase, freshness or neural bonus after pruning and claim exact retrieval for that new score.",
+  "The equality skip depends on serial increasing-ID evaluation. A preseeded heap, parallel merge or different tie policy needs a separate proof or conservative strict-less-than pruning."
+]
+optimizations = [
+  "With exact fixed-point contributions and a sufficiently wide accumulator, maintain the pivot prefix sum incrementally. Changing score quantization changes the scoring contract unless it was already fixed-point.",
+  "Cache the sorted cursor order and reinsert only advanced cursors. Binary search a directory for distant targets if sequential header probes dominate.",
+  "Longer skips require a valid bound for every crossed block and must account for newly active terms. Extra metadata can cost more than the saved work."
+]
+implementation_notes = [
+  "The benchmark uses unit query weights and BM25 with k1 = 1.2 and b = 0.75. All document lengths and their mean equal 128, making the length factor one. For a posting of frequency f and document frequency df in N documents compute idf = log1p((N - df + 0.5)/(df + 0.5)), then v = idf * ((f * 2.2)/(f + 1.2)). Store v once as binary64. Both algorithms consume identical values. Other lengths require the full normalization factor 1 - b + b * length / meanLength multiplying k1.",
+  "The benchmark stores each posting as a little-endian unsigned 32-bit ID followed by a binary64 contribution. Decoding means unpacking one such record. Header probes do not count. Scoring means computing a complete document score, including candidates rejected by the heap."
+]
+example = """
+Let K = 1 and B = 2. Term A has (1,9), (2,1), (3,2), (5,1). Term B has (1,1), (2,1), (4,10), (5,1). Scoring ID 1 sets the threshold to 10. At ID 2 the current block maxima sum to 10, so skip ID 2. A now points to 3. Its global 9 cannot beat 10 alone, so B at 4 supplies the pivot. Seek A to 4, landing on 5. B alone at 4 can only tie 10 and loses to ID 1. At 5 the two block maxima sum to 12, so evaluate the actual score 2. Exhaustive scores in ID order are 10, 2, 2, 10, 2. Both methods return (1,10).
+"""
+
+[[invariants]]
+id = "bounds"
+statement = "Each remaining contribution is bounded by its block maximum and list maximum under the query's actual scoring arithmetic."
+when = "At cursor initialization and after every movement."
+
+[[invariants]]
+id = "frontier"
+statement = "Each live cursor identifies its first unconsumed posting. Every ID below the minimum live ID has been evaluated or proved unable to enter the result. Scored IDs strictly increase."
+when = "At the start of each pivot search."
+
+[[invariants]]
+id = "winners"
+statement = "The heap contains the best min(K, number evaluated) pairs seen so far. Its threshold is negative until full and nondecreasing thereafter."
+when = "After initialization and after every candidate evaluation."
+
+[[operations]]
+id = "retrieve"
+behavior = "Execute steps 1–6 against an immutable block-max index for one disjunctive query. Index construction is preprocessing."
+invariants = ["bounds", "frontier", "winners"]
+
+[complexity]
+symbols = [
+  "q = number of distinct query terms",
+  "P = total postings in the queried lists",
+  "M = total blocks in these lists",
+  "I = pivot searches including the final search",
+  "D = postings decoded, F = complete document scores evaluated",
+  "H = number of returned hits, at most min(K,F)"
+]
+model = "Unit-cost binary64 and ID operations. Sequential block directories, constant-time payload jumps, comparison sorting of cursors, canonical resummation per pivot prefix and a binary heap. Excludes index construction and validation."
+space = "O(q + H + 1) query workspace including results with a streaming decoder. The queried index uses O(P + M + q) storage, including O(M + q) bounds and directory entries. A decoder buffering whole blocks needs additional storage."
+reason = "Each nonfinal pivot search consumes at least one posting, so I <= P + 1. Each cursor crosses each block at most once. A pivot search sorts at most q cursors and sums at most q vectors of length q. Heap work and final sorting together cost O(F log(H+2)). Preprocessing scans each list once."
+
+[[costs]]
+operation = "retrieve"
+worst = "O((P + 1)(q + 1)^2 + F log(H + 2))"
+typical = "O(1 + q + M + D + I(q + 1)^2 + F log(H + 2)) as a work bound. Small K and clustered impacts can sharply reduce I, D and F. Broad queries with loose bounds may approach exhaustive work."
+auxiliary = "O(1 + q + H) with sequential record decoding."
+io = "At most M distinct block headers and D decoded records. Physical bytes read depend on page granularity, caching and whether the codec can bypass payloads."
+
+[[performance]]
+id = "clustered-2-k10-b64"
+operation = "retrieve"
+basis = "measured"
+workload = "One 2-term BM25 query over 32768 documents, K = 10, B = 64. Keep original IDs. Use the first 2 strides of [1,2,4,8,32,128]. Term i (zero-based) occurs when original ID x in 0..32767 is divisible by stride z. Frequency is 12 for x < 512, otherwise 1 + ((x div z + i) mod 3). Pad each document to 128 tokens with unqueried terms."
+environment = "Linux x86-64 sandbox, CPython 3.12.16, one thread, in-memory packed postings and Python block directories. CPU model and host contention unknown."
+expectation = "Decoded 31 of 49152 postings and scored 15 of 32768 matching documents per retrieval. Both terms reach their individual maxima together. Once ten such hits fill the heap, the global bound can terminate the search."
+bottlenecks = ["Python cursor and heap operations", "Repeated bound summation", "Directory scans and record unpacking"]
+sensitivity = "Scattering the strongest hits delays threshold growth. Larger K reduces pruning. Smaller blocks can reduce payload reads while increasing interpreter work."
+comparison = "Exhaustive evaluation visits 49152 input postings and scores 32768 documents. The complete ordered result, including binary64 scores, matched exactly."
+evidence = "Counters increment at record unpack and full candidate evaluation. The reference sums every original posting by term order and sorts the union. Latency covers only the optimized query."
+limitations = "Synthetic nested lists, one fixed query per scenario and one process. Counts exclude index construction. These timings do not establish speedup over exhaustive search or predict compressed-index latency."
+implementation = "block-max-wand-benchmark.py v1.0.0, CPython 3.12.16, standard library"
+protocol = "Run python3 block-max-wand-benchmark.py. Build index and reference outside timing. Warm up once, then time five fresh retrieve calls with perf_counter_ns in one process, checking each result outside timing. Divide the median nanoseconds by 1000."
+runs = 1
+date = "2026-12-30"
+
+[[observations]]
+scenario = "clustered-2-k10-b64"
+metric = "latency"
+unit = "us"
+statistic = "median"
+value = 47.289
+samples = 5
+scope = "Microseconds per complete in-memory query including cursor initialization and final sorting, excluding index preparation, reference evaluation and result comparison."
+
+[[performance]]
+id = "clustered-6-k10-b64"
+operation = "retrieve"
+basis = "measured"
+workload = "One 6-term BM25 query over 32768 documents, K = 10, B = 64. Keep original IDs. Use the first 6 strides of [1,2,4,8,32,128]. Term i (zero-based) occurs when original ID x in 0..32767 is divisible by stride z. Frequency is 12 for x < 512, otherwise 1 + ((x div z + i) mod 3). Pad each document to 128 tokens with unqueried terms."
+environment = "Linux x86-64 sandbox, CPython 3.12.16, one thread, in-memory packed postings and Python block directories. CPU model and host contention unknown."
+expectation = "Decoded 10148 of 62720 postings and scored 285 of 32768 matching documents per retrieval. Only four original IDs below 512 match all six terms. The cutoff therefore stays below the sum of the global maxima and local skips matter."
+bottlenecks = ["Python cursor and heap operations", "Repeated bound summation", "Directory scans and record unpacking"]
+sensitivity = "Scattering the strongest hits delays threshold growth. Larger K reduces pruning. Smaller blocks can reduce payload reads while increasing interpreter work."
+comparison = "Exhaustive evaluation visits 62720 input postings and scores 32768 documents. The complete ordered result, including binary64 scores, matched exactly."
+evidence = "Counters increment at record unpack and full candidate evaluation. The reference sums every original posting by term order and sorts the union. Latency covers only the optimized query."
+limitations = "Synthetic nested lists, one fixed query per scenario and one process. Counts exclude index construction. These timings do not establish speedup over exhaustive search or predict compressed-index latency."
+implementation = "block-max-wand-benchmark.py v1.0.0, CPython 3.12.16, standard library"
+protocol = "Run python3 block-max-wand-benchmark.py. Build index and reference outside timing. Warm up once, then time five fresh retrieve calls with perf_counter_ns in one process, checking each result outside timing. Divide the median nanoseconds by 1000."
+runs = 1
+date = "2026-12-30"
+
+[[observations]]
+scenario = "clustered-6-k10-b64"
+metric = "latency"
+unit = "us"
+statistic = "median"
+value = 5454.626
+samples = 5
+scope = "Microseconds per complete in-memory query including cursor initialization and final sorting, excluding index preparation, reference evaluation and result comparison."
+
+[[performance]]
+id = "clustered-6-k1000-b64"
+operation = "retrieve"
+basis = "measured"
+workload = "One 6-term BM25 query over 32768 documents, K = 1000, B = 64. Keep original IDs. Use the first 6 strides of [1,2,4,8,32,128]. Term i (zero-based) occurs when original ID x in 0..32767 is divisible by stride z. Frequency is 12 for x < 512, otherwise 1 + ((x div z + i) mod 3). Pad each document to 128 tokens with unqueried terms."
+environment = "Linux x86-64 sandbox, CPython 3.12.16, one thread, in-memory packed postings and Python block directories. CPU model and host contention unknown."
+expectation = "Decoded 58632 of 62720 postings and scored 6118 of 32768 matching documents per retrieval. The rarest term has only 256 postings. Filling 1000 slots requires weaker hits and admits many more candidates."
+bottlenecks = ["Python cursor and heap operations", "Repeated bound summation", "Directory scans and record unpacking"]
+sensitivity = "Scattering the strongest hits delays threshold growth. Larger K reduces pruning. Smaller blocks can reduce payload reads while increasing interpreter work."
+comparison = "Exhaustive evaluation visits 62720 input postings and scores 32768 documents. The complete ordered result, including binary64 scores, matched exactly."
+evidence = "Counters increment at record unpack and full candidate evaluation. The reference sums every original posting by term order and sorts the union. Latency covers only the optimized query."
+limitations = "Synthetic nested lists, one fixed query per scenario and one process. Counts exclude index construction. These timings do not establish speedup over exhaustive search or predict compressed-index latency."
+implementation = "block-max-wand-benchmark.py v1.0.0, CPython 3.12.16, standard library"
+protocol = "Run python3 block-max-wand-benchmark.py. Build index and reference outside timing. Warm up once, then time five fresh retrieve calls with perf_counter_ns in one process, checking each result outside timing. Divide the median nanoseconds by 1000."
+runs = 1
+date = "2026-12-30"
+
+[[observations]]
+scenario = "clustered-6-k1000-b64"
+metric = "latency"
+unit = "us"
+statistic = "median"
+value = 77288.779
+samples = 5
+scope = "Microseconds per complete in-memory query including cursor initialization and final sorting, excluding index preparation, reference evaluation and result comparison."
+
+[[performance]]
+id = "clustered-6-k10-b8"
+operation = "retrieve"
+basis = "measured"
+workload = "One 6-term BM25 query over 32768 documents, K = 10, B = 8. Keep original IDs. Use the first 6 strides of [1,2,4,8,32,128]. Term i (zero-based) occurs when original ID x in 0..32767 is divisible by stride z. Frequency is 12 for x < 512, otherwise 1 + ((x div z + i) mod 3). Pad each document to 128 tokens with unqueried terms."
+environment = "Linux x86-64 sandbox, CPython 3.12.16, one thread, in-memory packed postings and Python block directories. CPU model and host contention unknown."
+expectation = "Decoded 3222 of 62720 postings and scored 285 of 32768 matching documents per retrieval. Short blocks isolate high impacts more finely. They also require up to eight times as many directory entries as blocks of 64."
+bottlenecks = ["Python cursor and heap operations", "Repeated bound summation", "Directory scans and record unpacking"]
+sensitivity = "Scattering the strongest hits delays threshold growth. Larger K reduces pruning. Smaller blocks can reduce payload reads while increasing interpreter work."
+comparison = "Exhaustive evaluation visits 62720 input postings and scores 32768 documents. The complete ordered result, including binary64 scores, matched exactly."
+evidence = "Counters increment at record unpack and full candidate evaluation. The reference sums every original posting by term order and sorts the union. Latency covers only the optimized query."
+limitations = "Synthetic nested lists, one fixed query per scenario and one process. Counts exclude index construction. These timings do not establish speedup over exhaustive search or predict compressed-index latency."
+implementation = "block-max-wand-benchmark.py v1.0.0, CPython 3.12.16, standard library"
+protocol = "Run python3 block-max-wand-benchmark.py. Build index and reference outside timing. Warm up once, then time five fresh retrieve calls with perf_counter_ns in one process, checking each result outside timing. Divide the median nanoseconds by 1000."
+runs = 1
+date = "2026-12-30"
+
+[[observations]]
+scenario = "clustered-6-k10-b8"
+metric = "latency"
+unit = "us"
+statistic = "median"
+value = 7744.61
+samples = 5
+scope = "Microseconds per complete in-memory query including cursor initialization and final sorting, excluding index preparation, reference evaluation and result comparison."
+
+[[performance]]
+id = "shuffled-2-k10-b64"
+operation = "retrieve"
+basis = "measured"
+workload = "One 2-term BM25 query over 32768 documents, K = 10, B = 64. Assign new IDs by enumerating random.Random(731).shuffle applied to the ascending original IDs. Use the first 2 strides of [1,2,4,8,32,128]. Term i (zero-based) occurs when original ID x in 0..32767 is divisible by stride z. Frequency is 12 for x < 512, otherwise 1 + ((x div z + i) mod 3). Pad each document to 128 tokens with unqueried terms."
+environment = "Linux x86-64 sandbox, CPython 3.12.16, one thread, in-memory packed postings and Python block directories. CPU model and host contention unknown."
+expectation = "Decoded 2021 of 49152 postings and scored 608 of 32768 matching documents per retrieval. Both terms reach their individual maxima together. Once ten such hits fill the heap, the global bound can terminate the search."
+bottlenecks = ["Python cursor and heap operations", "Repeated bound summation", "Directory scans and record unpacking"]
+sensitivity = "Scattering the strongest hits delays threshold growth. Larger K reduces pruning. Smaller blocks can reduce payload reads while increasing interpreter work."
+comparison = "Exhaustive evaluation visits 49152 input postings and scores 32768 documents. The complete ordered result, including binary64 scores, matched exactly."
+evidence = "Counters increment at record unpack and full candidate evaluation. The reference sums every original posting by term order and sorts the union. Latency covers only the optimized query."
+limitations = "Synthetic nested lists, one fixed query per scenario and one process. Counts exclude index construction. These timings do not establish speedup over exhaustive search or predict compressed-index latency."
+implementation = "block-max-wand-benchmark.py v1.0.0, CPython 3.12.16, standard library"
+protocol = "Run python3 block-max-wand-benchmark.py. Build index and reference outside timing. Warm up once, then time five fresh retrieve calls with perf_counter_ns in one process, checking each result outside timing. Divide the median nanoseconds by 1000."
+runs = 1
+date = "2026-12-30"
+
+[[observations]]
+scenario = "shuffled-2-k10-b64"
+metric = "latency"
+unit = "us"
+statistic = "median"
+value = 2909.149
+samples = 5
+scope = "Microseconds per complete in-memory query including cursor initialization and final sorting, excluding index preparation, reference evaluation and result comparison."
+
+[[performance]]
+id = "shuffled-6-k10-b64"
+operation = "retrieve"
+basis = "measured"
+workload = "One 6-term BM25 query over 32768 documents, K = 10, B = 64. Assign new IDs by enumerating random.Random(731).shuffle applied to the ascending original IDs. Use the first 6 strides of [1,2,4,8,32,128]. Term i (zero-based) occurs when original ID x in 0..32767 is divisible by stride z. Frequency is 12 for x < 512, otherwise 1 + ((x div z + i) mod 3). Pad each document to 128 tokens with unqueried terms."
+environment = "Linux x86-64 sandbox, CPython 3.12.16, one thread, in-memory packed postings and Python block directories. CPU model and host contention unknown."
+expectation = "Decoded 23417 of 62720 postings and scored 348 of 32768 matching documents per retrieval. Only four original IDs below 512 match all six terms. The cutoff therefore stays below the sum of the global maxima and local skips matter."
+bottlenecks = ["Python cursor and heap operations", "Repeated bound summation", "Directory scans and record unpacking"]
+sensitivity = "Scattering the strongest hits delays threshold growth. Larger K reduces pruning. Smaller blocks can reduce payload reads while increasing interpreter work."
+comparison = "Exhaustive evaluation visits 62720 input postings and scores 32768 documents. The complete ordered result, including binary64 scores, matched exactly."
+evidence = "Counters increment at record unpack and full candidate evaluation. The reference sums every original posting by term order and sorts the union. Latency covers only the optimized query."
+limitations = "Synthetic nested lists, one fixed query per scenario and one process. Counts exclude index construction. These timings do not establish speedup over exhaustive search or predict compressed-index latency."
+implementation = "block-max-wand-benchmark.py v1.0.0, CPython 3.12.16, standard library"
+protocol = "Run python3 block-max-wand-benchmark.py. Build index and reference outside timing. Warm up once, then time five fresh retrieve calls with perf_counter_ns in one process, checking each result outside timing. Divide the median nanoseconds by 1000."
+runs = 1
+date = "2026-12-30"
+
+[[observations]]
+scenario = "shuffled-6-k10-b64"
+metric = "latency"
+unit = "us"
+statistic = "median"
+value = 13867.899
+samples = 5
+scope = "Microseconds per complete in-memory query including cursor initialization and final sorting, excluding index preparation, reference evaluation and result comparison."
+
+[[performance]]
+id = "shuffled-6-k1000-b64"
+operation = "retrieve"
+basis = "measured"
+workload = "One 6-term BM25 query over 32768 documents, K = 1000, B = 64. Assign new IDs by enumerating random.Random(731).shuffle applied to the ascending original IDs. Use the first 6 strides of [1,2,4,8,32,128]. Term i (zero-based) occurs when original ID x in 0..32767 is divisible by stride z. Frequency is 12 for x < 512, otherwise 1 + ((x div z + i) mod 3). Pad each document to 128 tokens with unqueried terms."
+environment = "Linux x86-64 sandbox, CPython 3.12.16, one thread, in-memory packed postings and Python block directories. CPU model and host contention unknown."
+expectation = "Decoded 58985 of 62720 postings and scored 6799 of 32768 matching documents per retrieval. The rarest term has only 256 postings. Filling 1000 slots requires weaker hits and admits many more candidates."
+bottlenecks = ["Python cursor and heap operations", "Repeated bound summation", "Directory scans and record unpacking"]
+sensitivity = "Scattering the strongest hits delays threshold growth. Larger K reduces pruning. Smaller blocks can reduce payload reads while increasing interpreter work."
+comparison = "Exhaustive evaluation visits 62720 input postings and scores 32768 documents. The complete ordered result, including binary64 scores, matched exactly."
+evidence = "Counters increment at record unpack and full candidate evaluation. The reference sums every original posting by term order and sorts the union. Latency covers only the optimized query."
+limitations = "Synthetic nested lists, one fixed query per scenario and one process. Counts exclude index construction. These timings do not establish speedup over exhaustive search or predict compressed-index latency."
+implementation = "block-max-wand-benchmark.py v1.0.0, CPython 3.12.16, standard library"
+protocol = "Run python3 block-max-wand-benchmark.py. Build index and reference outside timing. Warm up once, then time five fresh retrieve calls with perf_counter_ns in one process, checking each result outside timing. Divide the median nanoseconds by 1000."
+runs = 1
+date = "2026-12-30"
+
+[[observations]]
+scenario = "shuffled-6-k1000-b64"
+metric = "latency"
+unit = "us"
+statistic = "median"
+value = 72932.553
+samples = 5
+scope = "Microseconds per complete in-memory query including cursor initialization and final sorting, excluding index preparation, reference evaluation and result comparison."
+
+[[performance]]
+id = "shuffled-6-k10-b8"
+operation = "retrieve"
+basis = "measured"
+workload = "One 6-term BM25 query over 32768 documents, K = 10, B = 8. Assign new IDs by enumerating random.Random(731).shuffle applied to the ascending original IDs. Use the first 6 strides of [1,2,4,8,32,128]. Term i (zero-based) occurs when original ID x in 0..32767 is divisible by stride z. Frequency is 12 for x < 512, otherwise 1 + ((x div z + i) mod 3). Pad each document to 128 tokens with unqueried terms."
+environment = "Linux x86-64 sandbox, CPython 3.12.16, one thread, in-memory packed postings and Python block directories. CPU model and host contention unknown."
+expectation = "Decoded 7167 of 62720 postings and scored 347 of 32768 matching documents per retrieval. Short blocks isolate high impacts more finely. They also require up to eight times as many directory entries as blocks of 64."
+bottlenecks = ["Python cursor and heap operations", "Repeated bound summation", "Directory scans and record unpacking"]
+sensitivity = "Scattering the strongest hits delays threshold growth. Larger K reduces pruning. Smaller blocks can reduce payload reads while increasing interpreter work."
+comparison = "Exhaustive evaluation visits 62720 input postings and scores 32768 documents. The complete ordered result, including binary64 scores, matched exactly."
+evidence = "Counters increment at record unpack and full candidate evaluation. The reference sums every original posting by term order and sorts the union. Latency covers only the optimized query."
+limitations = "Synthetic nested lists, one fixed query per scenario and one process. Counts exclude index construction. These timings do not establish speedup over exhaustive search or predict compressed-index latency."
+implementation = "block-max-wand-benchmark.py v1.0.0, CPython 3.12.16, standard library"
+protocol = "Run python3 block-max-wand-benchmark.py. Build index and reference outside timing. Warm up once, then time five fresh retrieve calls with perf_counter_ns in one process, checking each result outside timing. Divide the median nanoseconds by 1000."
+runs = 1
+date = "2026-12-30"
+
+[[observations]]
+scenario = "shuffled-6-k10-b8"
+metric = "latency"
+unit = "us"
+statistic = "median"
+value = 12938.822
+samples = 5
+scope = "Microseconds per complete in-memory query including cursor initialization and final sorting, excluding index preparation, reference evaluation and result comparison."
+
+[[checks]]
+id = "examples"
+operations = ["retrieve"]
+kind = "example"
+procedure = "Decode lists in canonical order as arrays of [ID, contribution] pairs. Use b for block size and k for K. Build exact maxima and return [ID, score] pairs."
+acceptance = "Compare every pair in order or match the indicated error."
+cases = ["trace", "outside", "zeros", "empty", "rounding", "unsorted"]
+
+[[cases]]
+id = "trace"
+operation = "retrieve"
+input = '{"k":1,"b":2,"lists":[[[1,9],[2,1],[3,2],[5,1]],[[1,1],[2,1],[4,10],[5,1]]]}'
+expected = '[[1,10]]'
+
+[[cases]]
+id = "outside"
+operation = "retrieve"
+input = '{"k":1,"b":2,"lists":[[[1,8],[2,1],[3,1],[9,2],[10,12]],[[4,13]]]}'
+expected = '[[4,13]]'
+note = "At ID 3 the current block ends at 9 but the other cursor begins at 4. The skip endpoint must respect 4."
+
+[[cases]]
+id = "zeros"
+operation = "retrieve"
+input = '{"k":5,"b":1,"lists":[[],[[2,0],[9,0]],[[2,0],[4,0]]]}'
+expected = '[[2,0],[4,0],[9,0]]'
+
+[[cases]]
+id = "empty"
+operation = "retrieve"
+input = '{"k":0,"b":8,"lists":[[[1,1]]]}'
+expected = '[]'
+
+[[cases]]
+id = "rounding"
+operation = "retrieve"
+input = '{"k":1,"b":1,"lists":[[[2,1.1102230246251565e-16]],[[2,1.1102230246251565e-16]],[[1,1],[2,1]]]}'
+expected = '[[2,1.0000000000000002]]'
+note = "Two half-ULP contributions added before 1 produce the next binary64 number above 1. Reassociation can turn this win into a tie."
+
+[[cases]]
+id = "unsorted"
+operation = "retrieve"
+input = '{"k":1,"b":2,"lists":[[[2,1],[1,3]]]}'
+error = "invalid-input"
+
+[[checks]]
+id = "bm25-oracle"
+operations = ["retrieve"]
+kind = "differential"
+invariants = ["bounds", "frontier", "winners"]
+procedure = "Run the eight measured workloads. Independently accumulate each posting into a dictionary keyed by ID in canonical term order. Sort by descending score and ascending ID and truncate to K. Compare each returned pair and record both work counters."
+acceptance = "All IDs and binary64 scores agree in order. The supplied implementation reproduces the stated posting and scoring counts. Timings may vary."
+
+[[checks]]
+id = "random-lists"
+operations = ["retrieve"]
+kind = "differential"
+seed = 987
+procedure = "Run differential() in the companion script under CPython 3.12. Use random.Random(987) for 2000 trials. Draw n uniformly from 1..80 and q from 0..8. In term then ID order include each ID in 0..n-1 when randrange(3) is zero. For each included ID draw u = random() before choosing uniformly from [0,1,2,2^-53,1e16,u]. Draw K from 0..n+4 and B from 1..16. Compare to the dictionary oracle."
+acceptance = "Zero discrepancies, at most one decode per input record and at most one scored candidate per distinct matching ID."
+
+[[checks]]
+id = "index-validation"
+operations = ["retrieve"]
+kind = "property"
+procedure = "At the trusted import boundary start with the trace fixture. Separately inject a duplicate ID, a negative score, a NaN, a stale scorer version and a block bound one representable step below its maximum. Also test two lists each with the largest finite binary64 value."
+acceptance = "Reject the first three as invalid-input, the next two as invalid-bound and the final sum as score-overflow. No partial result is returned."
+
+[[sources]]
+id = "ding-suel"
+kind = "paper"
+title = "Faster Top-k Document Retrieval Using Block-Max Indexes"
+authors = ["Shuai Ding", "Torsten Suel"]
+year = 2011
+locator = "https://doi.org/10.1145/2009916.2010048"
+note = "Primary source for block-level score bounds and their combination with WAND."
+
+[[sources]]
+id = "longer-skipping"
+kind = "other"
+title = "Faster BlockMax WAND with Longer Skipping"
+authors = ["Antonio Mallia", "Elia Porciani"]
+year = 2019
+locator = "https://www.antoniomallia.it/uploads/ECIR19a-poster.pdf"
+note = "ECIR poster supplied with the description. Its longer-skipping optimization and reported measurements are separate from this experiment."

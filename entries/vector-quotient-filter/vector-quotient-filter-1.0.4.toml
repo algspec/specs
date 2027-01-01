@@ -1,0 +1,482 @@
+[spec]
+format = "1.3"
+format_url = "https://algspec.org/formats/1.3/"
+id = "vector-quotient-filter"
+version = "1.0.4"
+canonical_url = "https://algspec.org/specs/vector-quotient-filter-1.0.4.toml"
+title = "Vector Quotient Filter"
+summary = "Test approximate multiset membership in two cache-local blocks. Each block packs 48 byte fingerprints into 80 variable-length buckets. A reversible alternate-block rule and one slot per successful insertion preserve retained keys under authorized deletion."
+status = "published"
+independent_ai_review = ""
+human_review = ""
+language = "en"
+updated = "2027-01-01"
+change = "Updated specification authors to follow Algorithm Specification 1.3 credit guidance. No changes to algorithm behavior."
+authors = ["OpenAI GPT Astra 6.3 (medium)", "Carlos Reyes"]
+license = "CC0-1.0"
+origin = "Based on the deletion-capable two-choice VQF in the SIGMOD 2021 paper, sections 3, 4 and 6. This serial profile uses the published 80-bucket, 48-slot geometry. Hash reduction, nonzero displacement, tie order, padding, errors and transactional rebuild are specified here for reproducibility. No binary compatibility is assumed."
+
+[classification]
+kind = "data-structure"
+domains = ["databases", "information-retrieval", "storage"]
+tasks = ["approximate-membership", "candidate-filtering"]
+techniques = ["quotient-filtering", "two-choice-hashing", "unary-coding", "fingerprinting", "simd"]
+inputs = ["byte-strings", "multiset", "operation-sequence"]
+access = ["in-memory", "random-access"]
+execution = ["serial", "simd"]
+properties = ["approximate", "deterministic", "mutable", "online"]
+aliases = ["VQF", "Vector Quotient Filters"]
+tags = ["probabilistic-filter", "cache-locality", "dynamic-membership"]
+resources = ["memory", "latency", "bandwidth", "cpu"]
+maturity = "established"
+
+[discovery]
+problems = ["Test approximate membership in a multiset that changes over time", "Support deletion of known inserted keys without rebuilding the entire filter", "Filter absent keys before expensive lookups while keeping probes within two cache blocks"]
+search_terms = ["dynamic approximate membership filter", "deletable probabilistic filter", "quotient filter variant", "cache friendly membership sketch", "vector quotient filter"]
+common_applications = ["Per-segment text index membership filters", "Storage and database absent-key screening", "Admission filters over changing collections", "Cache and network lookup prechecks"]
+
+[capabilities]
+supports_insertion = true
+supports_deletion = true
+supports_incremental_construction = false
+false_positives = true
+false_negatives = false
+requires_original_keys = false
+supports_merge = false
+supports_error_target = false
+supports_failure_probability_target = false
+supports_batch_queries = false
+supports_repeated_queries = true
+supports_bulk_build = true
+supports_batch_updates = false
+supports_capacity_growth = true
+supports_concurrent_reads = false
+supports_concurrent_writes = false
+supports_concurrent_read_write = false
+
+[assessment]
+applications = [
+  "Skip disk or network lookups after a negative result when an authoritative key store handles positives and tracks removals.",
+  "Maintain per-segment membership summaries for changing text indexes. Verify candidate hits against the indexed records.",
+  "Filter batches of mostly absent keys when the metadata and fingerprints of a block fit one cache line."
+]
+avoid = [
+  "Use an exact dictionary when a positive answer alone must establish ownership or authorize deletion.",
+  "Avoid this fixed geometry for high duplicate multiplicities. One signature can occupy at most 96 slots regardless of overall capacity.",
+  "For immutable collections consider a static filter when lower space use matters more than incremental updates."
+]
+strengths = ["Ordinary operations inspect at most two fixed-size blocks.", "Variable bucket lengths share spare slots across the block.", "No eviction chain or global shift is required on insertion."]
+drawbacks = ["An insertion can fail with free space elsewhere.", "Positive results identify neither the original key nor its count.", "A resize needs an external source of live occurrences. Concentrated signatures can defeat growth."]
+implementation = "moderate"
+difficulty_reason = "The scalar algorithm moves two coupled arrays and must preserve bucket boundaries at both word edges. Correct deletion also depends on the alternate-block mapping and an external membership precondition."
+supersession = "unknown"
+failure_modes = ["Removing a false positive can erase another key's only representation.", "Suppressing a duplicate after a positive lookup can cause a later false negative.", "Changing the hash configuration without replaying keys makes entries unreachable.", "An unmasked vector comparison can report matches in metadata or unused slots."]
+selection_advice = "Estimate both the cost of false positives and the distribution of duplicate counts. Reserve slack, monitor actual insertion failures and retain an exact fallback for rejected additions. A negative from this filter covers only committed occurrences. Bulk construction and capacity growth use rebuild with an externally supplied live sequence; a successful rebuild commits a fresh filter and a failed rebuild preserves the previous state."
+portability = "Byte arrays and unsigned arithmetic suffice. Align each 64-byte block to 64 bytes for one-line access on machines with 64-byte cache lines. Logical bit order is independent of host endianness."
+
+[[relations]]
+kind = "variant-of"
+target = "Quotient filter"
+reason = "The bucket number is implicit in the position of a run. Independent fixed-size blocks bound local shifts, and two choices distribute occupancy."
+sources = ["paper"]
+
+[[relations]]
+kind = "alternative"
+target = "Bloom filter"
+entry = "bloom-filter"
+reason = "A conventional Bloom filter sets several bits and cannot safely clear shared bits on deletion. This design stores separate occurrences and may reject an insertion."
+
+[[relations]]
+kind = "alternative"
+target = "Cuckoo filter"
+reason = "Both use reversible alternate addressing for deletion. This profile balances whole blocks without displacing existing entries to other blocks."
+sources = ["paper"]
+
+[contract]
+inputs = "An initially empty filter accepts insert(x), contains(x), delete(x) and rebuild(Bnew,live). Keys are finite byte strings, including empty strings. Supply a fixed total deterministic 64-bit unsigned hash H on those bytes. live is an ordered replay sequence containing every committed live occurrence exactly once, including duplicates."
+outputs = "Insert returns inserted or full. Contains returns true for possibly present and false for definitely absent. Delete returns removed. Rebuild returns rebuilt or full. No operation reports exact multiplicity."
+preconditions = [
+  "Serialize calls and keep key encoding and hash configuration stable. Equal byte strings must have identical hashes.",
+  "Authorize delete(x) only with external proof that the exact key has at least one successful insertion not yet removed. A positive filter result is insufficient. Consume one authorization only on success.",
+  "For rebuild provide a consistent authoritative snapshot in a specified order. Exclude failed inserts. Keep it stable through commit."
+]
+postconditions = [
+  "Every successfully inserted occurrence increases the logical count by one even on a positive precheck. A successful deletion decreases it by one. The filter retains no input buffers.",
+  "Every key with positive logical multiplicity tests true after every supported operation. An absent or fully deleted key may still test true.",
+  "Contains does not mutate state. A successful rebuild preserves the live multiset and may change false positives. A full result changes nothing and creates no deletion entitlement."
+]
+errors = [
+  "invalid-argument for malformed inputs or an illegal block count. resource-limit for size overflow or allocation failure. Preserve the prior state.",
+  "If an authorized deletion finds no representation, signal inconsistent-state without mutation and investigate the external record and filter. The filter cannot detect all unauthorized deletions or bad replay lists.",
+  "Full is an ordinary placement failure. Never silently discard an existing occurrence or report a rejected insertion as successful."
+]
+edge_cases = ["Zero and 255 are valid fingerprints. Zero-filled unused slots are never searched.", "An empty bucket has equal start and end. Bucket 79 can end at slot boundary 48.", "An empty replay creates an empty filter only when no occurrences are live. The minimum configuration has two distinct blocks."]
+freedom = ["Use any stable supplied hash with the stated output interface. Distribution affects accuracy and capacity, while determinism suffices for retained-key correctness.", "Use equivalent scalar or vector operations preserving the exact block selection, slot order and logical layout."]
+accuracy = """
+One-sided error for valid operations. Fix a state and let J be the number of
+distinct occupied signatures (unordered block pair, bucket, fingerprint).
+For an independent absent key with uniform 64-bit hash, each signature with
+bucket q has probability (2/B)*p(q)/256, where p(q) is the fraction of
+24-bit integers v satisfying floor(80*v/2^24)=q. The two orientations
+of its block pair are the only matching primary blocks. Signatures are
+disjoint query events. Sum their probabilities for the exact conditional
+false-positive rate. With nearly uniform buckets this is approximately
+2*J/(B*80*256). Since J <= n, the rate is bounded by
+2*n*ceil(2^24/80)/(B*256*2^24). This model assumes an independent query,
+not an adversarially selected collision. No distribution-free bound below
+one is promised. No randomness is sampled by the filter itself.
+"""
+
+[[parameters]]
+id = "block-count"
+type = "integer"
+min = 2
+max = 4294967296
+meaning = "B is a power of two from 2 through 2^32 inclusive. The same rule applies to Bnew. Capacity is 48*B occurrences before local placement constraints."
+guidance = "For N expected occurrences and planning load a in (0,1), round N/(48*a) up to a legal power of two. Start with a near 0.8 and test actual keys. This planning heuristic guarantees no particular insertion success rate."
+
+[method]
+state = """
+Store B blocks of exactly 64 bytes plus global configuration and a live count n.
+Bytes 0..15 contain 128 bits M, bit i at byte floor(i/8), weight 2^(i mod 8).
+Bytes 16..63 contain slot bytes F[0..47]. For bucket j with c[j] entries,
+append c[j] zero bits followed by one delimiter bit, in order j=0..79.
+Pad the rest with one bits. F concatenates the 80 runs in bucket order and
+insertion order within each run. Zero unused bytes. Initially M is all ones,
+F all zero and n=0. The logical multiset is a proof device, not stored keys.
+"""
+steps = """
+1. Map a key. Let h=H(x), f=h AND 255, v=(h >> 8) AND 0xffffff,
+   q=floor((80*v)/2^24), a=(h >> 32) AND (B-1). Form u=256*q+f.
+   Compute z=(u*2654435761) mod 2^32. Let delta=1+(z mod (B-1))
+   and b=a XOR delta. Both blocks use the SAME q and f. Use unsigned
+   arithmetic and a wide divisor when B=2^32. Recompute for Bnew on replay.
+2. Decode a block. Define select(j) as the zero-based bit position of
+   one number j counting the first one as number zero. Only the first
+   80 ones are delimiters. Define E(-1)=0 and E(j)=select(j)-j.
+   Bucket q spans [L,R)=[E(q-1),E(q)). Occupancy t=E(79) equals
+   128-popcount(M). Portable select scans bytes from low to high and
+   bits from least to most significant, decrementing a rank on each one
+   until the requested rank is reached. Never read beyond bit 127.
+3. Contains scans F[L..R) in a, then b if needed. Return true on any
+   byte equal to f and false after both runs miss. Always check the
+   second run on a first miss, even when the primary block is empty.
+4. Insert compares both occupancies. If both equal 48 return full.
+   Otherwise choose the lower occupancy, breaking ties in favor of a.
+   Compute R and p=select(q) there before changing anything. Move slots
+   R through t-1 one position right, high indices first. Write f at R.
+   Move bits p through 126 one position right toward higher indices,
+   high indices first, discarding the final padding one. Write zero at p.
+   Increment n and return inserted. Do not deduplicate.
+5. Authorized delete searches in the same order as contains. Choose the
+   lowest matching slot i in the first matching run. With original bounds
+   set p=select(q)-1, the last zero before this nonempty run's delimiter.
+   Shift F[i+1..t) down by one in increasing index order and zero F[t-1].
+   Shift bits p+1 through 127 down by one in increasing order and write
+   one at bit 127. Decrement n and return removed. Removing any zero of
+   the run has the same effect because the metadata records only lengths.
+6. Optional rebuild allocates a fresh checked 64*Bnew-byte array, initializes
+   it and replays live by step 4 in supplied order. On any failure discard
+   the temporary state and keep the original. On success replace the old
+   state as one serial commit. To grow after a rejection, replay only live
+   occurrences and retry the pending insertion separately. If the new
+   insertion must commit with the grow, stage it before the state swap.
+"""
+correctness = """
+Before delimiter j there are j earlier delimiters and exactly the zeros
+for buckets 0 through j. Subtracting j gives their cumulative slot count.
+The two shifts at insertion append one byte to the correct run and increase
+only its length. Spare capacity implies at least one trailing padding bit.
+Deletion reverses these length and slot changes without reordering other
+runs. All scans and shifts are bounded by one block.
+
+For fixed q,f, delta is nonzero, below B and independent of the primary.
+XOR by delta is its own inverse. A matching stored slot in either candidate
+therefore determines precisely the same unordered pair, even if its original
+primary was the other block. Each successful insertion adds exactly one
+slot to its signature. Authorized deletion removes one slot of that same
+signature. By induction each signature's slot count equals the sum of its
+live key multiplicities. A retained key has at least one such slot and both
+locations are searched. Full and failed operations preserve the invariant.
+Successful replay establishes it anew under the new block count.
+"""
+pitfalls = [
+  "Two unrelated candidate hashes break the deletion proof. Keys with only one shared block could lose their only reachable copy.",
+  "A rejected insertion is absent from the logical multiset even if a subsequent query happens to return true.",
+  "Treat the header as one 128-bit sequence. Propagate carries across bits 63 and 64 and avoid native shifts by the word width.",
+  "A block alone omits primary hash bits required after growth. Never derive a larger filter by copying or splitting old blocks.",
+  "A high global free count does not imply either candidate has room. Do not use a negative result to skip externally stored overflow keys."
+]
+optimizations = [
+  "Scalar baseline: decode run bounds, compare only active bytes and use overlapping-safe moves. Decode the header to 80 counts and re-encode after editing as a simple independent reference.",
+  "SIMD lookup: broadcast f and compare three 16-byte vectors at block offsets 16, 32 and 48. Combine lane equality bits at shifts 0, 16 and 32 in a 64-bit word. AND with ((1ULL << R)-1) XOR ((1ULL << L)-1), evaluated as a complete range mask before the AND. Any surviving bit is a hit. Scan the lowest set bit only for a nonzero result.",
+  "An AVX-512BW implementation can compare the complete block, discard its low 16 metadata lanes and apply the same mask. Never load 64 bytes from offset 16. Dispatch only on supported CPUs.",
+  "Fast select: count ones in the low 64 bits, choose the containing half and subtract the low count for an upper-half rank. Deposit a single bit at the local rank into the half's one positions with BMI2 PDEP, then count trailing zeros and add the half offset. Benchmark against scalar select on the target CPU.",
+  "Vectorized updates are harder than lookup. Stage shifted lanes before writing, preserve cross-vector bytes and compare the entire result with the scalar reference."
+]
+implementation_notes = [
+  "For a general block of s slots, b buckets and w fingerprint bits, unary geometry costs b+s+s*w bits before alignment. At occupancy alpha>0 the cost per occurrence is (b+s+s*w)/(s*alpha).",
+  "With roughly uniform bucket and fingerprint selection and few duplicate signatures, the two-choice false-positive estimate is 2*alpha*s/(b*2^w). An extra fingerprint bit roughly halves it at fixed geometry. Holding the block size fixed forces another tradeoff.",
+  "The paper's 16-bit alternative uses 36 buckets and 28 slots in 64 bytes. At 80% occupancy that is about 22.86 bits per occurrence and a nominal 0.00190% false-positive rate versus 13.33 bits and 0.375% here. That alternative requires a different layout and mapping."
+]
+example = """
+With B=4 and q=f=0 the displacement is 1. A primary of 0 gives pair {0,1}.
+Insert x three times. The occupancies become (1,0), (1,1), (2,1).
+Delete x twice. Both deletions search block 0 first, leaving (0,1).
+Contains must still probe block 1. If a distinct y has primary 1 and the
+same q,f, it also tests true. Deleting y without authorization would destroy
+the remaining representation of x.
+"""
+
+[[invariants]]
+id = "geometry"
+statement = "Each block has 80 ordered delimiters, t zeros and 48-t padding ones after the last delimiter. Its active prefix contains exactly t fingerprints in the corresponding runs. Unused slots are zero."
+when = "Initially, after every complete block edit and at all public operation boundaries."
+
+[[invariants]]
+id = "pair"
+statement = "For any stored run q, fingerprint f and resident block i, the only possible other block is i XOR delta(q,f,B)."
+when = "Whenever interpreting a slot in a fixed configuration."
+
+[[invariants]]
+id = "multiplicity"
+statement = "Each signature has exactly as many stored slots as committed live occurrences mapping to it. Total occupancy is n."
+when = "At every public boundary, including full and failure returns, under the deletion and replay preconditions."
+
+[[invariants]]
+id = "retained"
+statement = "Every exact key of positive committed multiplicity has a matching fingerprint in its bucket in at least one of its two candidate blocks."
+when = "After every supported operation, including authorized deletion and successful or failed rebuild."
+
+[[operations]]
+id = "contains"
+behavior = "Apply steps 1 through 3 without modifying either candidate."
+invariants = ["geometry", "pair", "retained"]
+
+[[operations]]
+id = "insert"
+behavior = "Apply steps 1, 2 and 4 once per occurrence, including repeated keys."
+invariants = ["geometry", "pair", "multiplicity", "retained"]
+
+[[operations]]
+id = "delete"
+behavior = "Apply steps 1, 2 and 5 once per externally authorized occurrence."
+invariants = ["geometry", "pair", "multiplicity", "retained"]
+
+[[operations]]
+id = "rebuild"
+behavior = "Apply step 6 to the exact live replay sequence, with the same hash and a legal target block count."
+invariants = ["geometry", "pair", "multiplicity", "retained"]
+
+[complexity]
+symbols = ["B = current blocks", "T = target blocks", "n = live occurrences", "h = cost of hashing one supplied key", "H = total hashing cost for the replay sequence"]
+model = "Fixed 64-byte geometry and unit-cost machine words. Count hashing separately. Replay is streamed from externally owned storage. External authorization cost is excluded."
+space = "Steady 64*B bytes plus constant configuration and counters. A rebuild peaks at 64*(B+T) bytes plus constant scratch, excluding external keys and hash workspace."
+reason = "Two blocks bound ordinary work even under complete collisions. At most 48 slot bytes and 128 metadata bits participate in an edit. Replay initializes T blocks and attempts at most n placements."
+
+[[costs]]
+operation = "contains"
+worst = "O(h+1)"
+typical = "A primary hit reads one block. Most independent misses require both blocks."
+auxiliary = "O(1)"
+
+[[costs]]
+operation = "insert"
+worst = "O(h+1)"
+typical = "Two occupancy checks and one bounded local edit on success. Full returns without relocation."
+auxiliary = "O(1)"
+
+[[costs]]
+operation = "delete"
+worst = "O(h+1)"
+typical = "One or two probes followed by one local compaction."
+auxiliary = "O(1)"
+
+[[costs]]
+operation = "rebuild"
+worst = "O(T+n+H)"
+typical = "Successful replay visits every occurrence. A local saturation can abort earlier."
+auxiliary = "O(T) additional blocks."
+
+[[performance]]
+id = "negative-probes"
+operation = "contains"
+basis = "analytical"
+workload = "1048576 blocks, 40265318 live occurrences, approximately 80% occupancy. Independent absent queries with uniform hashes and few repeated signatures."
+environment = "One core, aligned 64-byte cache lines, resident 64 MiB filter, cold random probes, no batched prefetch."
+expectation = "Typically two line accesses per miss. The nominal false-positive fraction is about 0.00375, or about 3750 extra exact checks per million independent negatives when signatures are mostly distinct."
+bottlenecks = ["Random memory latency", "Hash computation", "Delimiter selection"]
+sensitivity = "Repeated signatures reduce the count of distinct positive signatures. Biased hashes can make the independent-query model inappropriate. Smaller filters benefit from cache residency."
+comparison = "A conventional Bloom filter with eight probes at the same bit budget can touch eight distinct lines. A blocked Bloom filter can touch just one. Neither line count alone establishes a latency ranking."
+evidence = "64*1048576 bytes. Substitute n for J in the nearly uniform signature formula in contract.accuracy."
+limitations = "Derived estimate for independent queries. No throughput measurements or saturation guarantee."
+
+[[observations]]
+scenario = "negative-probes"
+metric = "error-rate"
+unit = "fraction"
+statistic = "single"
+value = 0.00375
+scope = "Rounded modeled false-positive probability per independent absent query at approximately 80% load with negligible signature repetition."
+
+[[performance]]
+id = "bulk-load"
+operation = "insert"
+basis = "analytical"
+workload = "Fill 65536 initially empty blocks with 2359296 accepted occurrences from well-distributed fixed-size keys."
+environment = "One CPU thread with a resident 4 MiB aligned array and hardware population count."
+expectation = "At 75% load the array costs about 14.22 bits per occurrence. A successful placement reads two block headers and modifies one block. The count of moved bytes depends on the chosen bucket."
+bottlenecks = ["Two random block reads", "Header shifts", "Cache line writeback"]
+sensitivity = "At 50% occupancy the cost rises to 21.33 bits. Skew can fill a pair long before the target load. Power-of-two rounding can leave substantial unused space."
+comparison = "Cuckoo insertion may relocate other fingerprints to find space. This variant caps work by rejecting a saturated pair."
+evidence = "512/(48*0.75) bits. The placement rule bounds writes to one block."
+limitations = "Conditional on successful placements. Excludes hash configuration, allocator overhead and external records."
+
+[[performance]]
+id = "rolling-deletions"
+operation = "delete"
+basis = "judgment"
+workload = "At 75% load in a 4 MiB filter alternate a uniformly selected authorized deletion and an insertion of a fresh key for 100000 pairs, tracking failures externally."
+environment = "Single writer, resident filter, byte comparisons and overlapping-safe local moves."
+expectation = "The earliest bucket may need to move 47 later bytes in a full block. Removing the final occupied slot requires no payload movement. Both touch one modified block."
+bottlenecks = ["Authorization lookup", "Second-block probes", "Bit and byte compaction"]
+sensitivity = "Small hot sets improve locality. A disk-backed authorization lookup can dominate all filter work."
+comparison = "Counting Bloom deletion decrements several counters without compacting runs. It also requires authorization and sufficient counter width."
+evidence = "Deletion moves t-i-1 bytes and edits a single unary run. No neighboring block is repaired."
+limitations = "Relative throughput depends on cache placement, authorization and vector support."
+
+[[performance]]
+id = "double-capacity"
+operation = "rebuild"
+basis = "analytical"
+workload = "Replay 40265318 occurrences from 1048576 blocks into 2097152 blocks in authoritative record order."
+environment = "Single thread, disjoint old and new resident arrays, sequential external key source."
+expectation = "The arrays require 192 MiB together during replay. Successful commit leaves 128 MiB at roughly 40% load. Operations pause until completion under the serial contract."
+bottlenecks = ["Source reads", "Hashing every occurrence", "Random destination writes"]
+sensitivity = "Large keys increase replay time. A signature shared by 97 identical occurrences cannot fit even after doubling."
+comparison = "Reusing a fixed-size array would save peak memory but would sacrifice rollback unless another recovery copy existed."
+evidence = "64*(1048576+2097152) bytes. The destination has twice as many slots."
+limitations = "Excludes the authoritative store and any temporary application buffers. Peak allocation is independent of replay success once both arrays exist."
+
+[[observations]]
+scenario = "double-capacity"
+metric = "memory"
+unit = "bytes"
+statistic = "maximum"
+value = 201326592
+scope = "Combined allocated block bytes while the old and new arrays coexist."
+
+[[checks]]
+id = "traces"
+kind = "example"
+operations = ["contains", "insert", "delete", "rebuild"]
+cases = ["empty", "duplicates", "reverse-pair", "local-full", "last-bucket", "replay", "rollback"]
+procedure = """
+Start at B=blocks. Key names denote distinct ASCII strings. Use the fixture
+hash map of decimal unsigned 64-bit strings. Execute ops in order. For insert
+and delete an optional third argument repeats the call that many times.
+Each such batch must succeed on every repetition and contributes one result
+tag. Rebuild takes a target count and replays the external live sequence in
+successful insertion order, dropping the earliest live occurrence on each
+deletion. Compare results and final block occupancies in block-index order.
+After every individual call verify all live keys and compare stored signature
+counts against the exact external multiset. Snapshot bytes before each full.
+"""
+acceptance = "Exact results and occupancies, every retained key positive after every call, no changed state on full and no unauthorized deletion."
+invariants = ["geometry", "pair", "multiplicity", "retained"]
+
+[[checks]]
+id = "packed-agreement"
+kind = "differential"
+operations = ["insert", "delete", "contains", "rebuild"]
+procedure = """
+Use four blocks and a reference array of 80 byte lists per block. For q=0..79,
+f in [0,1,127,128,255] and primary a=0..3 set v=ceil(q*2^24/80) and synthesize
+h=a*2^32+256*v+f. In each fresh trial insert 96 copies, attempt a 97th,
+then remove all 96 individually. Compare each operation with the list model.
+Separately fill one pair with 48 occurrences in bucket 0 and 48 in bucket 79
+using B=2, then alternate removals from each end. Repeat after rebuilding
+the full two-block state at four blocks. Test scalar and every available SIMD path.
+"""
+acceptance = "Every delimiter and active byte agrees with the re-encoded reference. All unused bytes are zero, full preserves all bytes, all live keys remain positive and all access stays in bounds."
+invariants = ["geometry", "retained"]
+
+[[checks]]
+id = "signature-census"
+kind = "statistical"
+operations = ["contains", "insert", "delete", "rebuild"]
+procedure = """
+Use B=4. Insert keys with hashes i*2^32+256*i*131071+i for i=0..63
+using the low two bits of i for the primary. Delete the even-indexed keys,
+then rebuild at B=8. At each of these three stages enumerate all B*80*256
+primary, bucket and fingerprint triples as distinct absent test keys using
+the synthetic hash construction in packed-agreement. Weight each outcome by
+ceil((q+1)*2^24/80)-ceil(q*2^24/80). Divide the weighted positive total by
+B*256*2^24. Independently enumerate distinct live signatures from the keys.
+"""
+acceptance = "The positive triple count equals exactly twice the number of distinct live signatures. The weighted numerator equals twice the sum of the corresponding bucket weights over those signatures. No retained key tests negative."
+invariants = ["pair", "multiplicity", "retained"]
+
+[[checks]]
+id = "authorization"
+kind = "property"
+operations = ["insert", "contains", "delete"]
+procedure = "Use two distinct keys with identical hash zero. Insert only the first. Observe a positive lookup for the second. Have the external ledger deny its deletion. Then insert the second, delete the first once, deny a second deletion of the first and query the second."
+acceptance = "Both unauthorized attempts stop before the filter call and change no bytes. The final query is true. One slot remains."
+
+[[cases]]
+id = "empty"
+operation = "contains"
+input = '{"blocks":2,"hash":{"x":"0"},"ops":[["contains","x"]]}'
+expected = '{"results":[false],"occupancy":[0,0]}'
+
+[[cases]]
+id = "duplicates"
+operation = "delete"
+input = '{"blocks":4,"hash":{"x":"0"},"ops":[["insert","x",3],["delete","x",2],["contains","x"],["delete","x"],["contains","x"]]}'
+expected = '{"results":["inserted","removed",true,"removed",false],"occupancy":[0,0,0,0]}'
+
+[[cases]]
+id = "reverse-pair"
+operation = "delete"
+input = '{"blocks":4,"hash":{"x":"0","y":"4294967296"},"ops":[["insert","x"],["contains","y"],["insert","y"],["delete","x"],["contains","y"],["contains","x"]]}'
+expected = '{"results":["inserted",true,"inserted","removed",true,true],"occupancy":[0,1,0,0]}'
+
+[[cases]]
+id = "local-full"
+operation = "insert"
+input = '{"blocks":4,"hash":{"x":"0","z":"8589934592"},"ops":[["insert","x",96],["insert","x"],["contains","x"],["insert","z"],["delete","x"],["insert","x"]]}'
+expected = '{"results":["inserted","full",true,"inserted","removed","inserted"],"occupancy":[48,48,1,0]}'
+
+[[cases]]
+id = "last-bucket"
+operation = "insert"
+input = '{"blocks":2,"hash":{"x":"4294967295","y":"0"},"ops":[["insert","x",95],["insert","y"],["contains","x"],["delete","y"],["contains","y"]]}'
+expected = '{"results":["inserted","inserted",true,"removed",false],"occupancy":[48,47]}'
+
+[[cases]]
+id = "replay"
+operation = "rebuild"
+input = '{"blocks":2,"hash":{"x":"0","z":"8589934592"},"ops":[["insert","x",2],["insert","z",2],["rebuild",4],["contains","x"],["contains","z"]]}'
+expected = '{"results":["inserted","inserted","rebuilt",true,true],"occupancy":[1,1,1,1]}'
+
+[[cases]]
+id = "rollback"
+operation = "rebuild"
+input = '{"blocks":4,"hash":{"x":"0","z":"8589934592"},"ops":[["insert","x",96],["insert","z"],["rebuild",2],["contains","x"],["contains","z"]]}'
+expected = '{"results":["inserted","inserted","full",true,true],"occupancy":[48,48,1,0]}'
+
+[[sources]]
+id = "paper"
+kind = "paper"
+title = "Vector Quotient Filters: Overcoming the Time/Space Trade-Off in Filter Design"
+year = 2021
+locator = "https://users.cs.utah.edu/~pandey/courses/cs6968/spring23/papers/vqf.pdf"
+note = "Sections 3 and 4 describe block placement, unary metadata, reversible addressing and deletion. Section 6 gives both block geometries. Performance scenarios here are independent estimates."
+
+[[sources]]
+id = "software"
+kind = "software"
+title = "Vector Quotient Filter"
+locator = "https://github.com/saltsystemslab/vqf"
+note = "Research implementation for comparison. The local profile defines its own precise behavior."

@@ -1,0 +1,495 @@
+[spec]
+format = "1.3"
+format_url = "https://algspec.org/formats/1.3/"
+id = "eytzinger-layout-search"
+version = "1.0.3"
+canonical_url = "https://algspec.org/specs/eytzinger-layout-search-1.0.3.toml"
+title = "Eytzinger Layout Search"
+summary = "Search a static ordered sequence stored in breadth-first order as a complete binary search tree. Frequent upper nodes occupy adjacent slots, and a single aligned cache line can cover several levels of possible future search directions."
+status = "published"
+independent_ai_review = ""
+human_review = ""
+language = "en"
+updated = "2027-01-01"
+change = "Updated specification authors to follow Algorithm Specification 1.3 credit guidance. No changes to algorithm behavior."
+authors = ["OpenAI GPT Astra 6.3 (medium)", "Carlos Reyes"]
+license = "CC0-1.0"
+origin = "The Eytzinger arrangement stores a complete tree by level. This entry follows the array search techniques studied by Khuong and Morin and specifies one-based slots, stable duplicate handling, checked traversal and a separate sorted-rank operation."
+
+[classification]
+kind = "data-structure"
+domains = ["databases", "information-retrieval", "systems-programming"]
+tasks = ["lower-bound", "exact-lookup", "static-indexing"]
+techniques = ["binary-search", "implicit-binary-tree", "breadth-first-layout", "software-prefetching"]
+inputs = ["sorted-array"]
+access = ["in-memory", "random-access"]
+execution = ["serial"]
+properties = ["deterministic", "exact", "immutable", "out-of-place"]
+aliases = ["Eytzinger search", "Eytzinger binary search", "Breadth-first binary search"]
+tags = ["cache-locality", "branchless-search", "static-search-tree"]
+resources = ["latency", "bandwidth", "memory"]
+maturity = "established"
+
+[discovery]
+problems = ["Speed up repeated binary searches in a large read-only sorted array", "Keep upper search levels of a static ordered index in adjacent cache lines", "Find the first key not less than a query in an immutable sorted table"]
+search_terms = ["cache friendly binary search", "breadth first array search layout", "branchless sorted array lookup", "static ordered table search", "prefetching binary search"]
+common_applications = ["Read-only dictionary snapshots", "Threshold routing tables", "Static lookup tables in databases and indexes", "Immutable sorted key-value stores"]
+
+[assessment]
+applications = [
+  "Repeated point searches in a large, read-only table of compact numeric keys.",
+  "Immutable dictionary snapshots in which a search normally needs a record identifier and rebuild cost is spread over many queries.",
+  "Threshold routing that needs the first qualifying key, including the first of several equal thresholds."
+]
+avoid = [
+  "Frequent insertions or removals that would repeatedly change the complete tree shape.",
+  "Predominantly sequential range scans. Adjacent sorted keys can be far apart in physical storage.",
+  "A small or rarely searched array where a sorted representation already fits in cache and conversion cannot pay for itself."
+]
+strengths = [
+  "Child addresses require only arithmetic. The first h complete levels occupy the contiguous slots 1 through 2^h-1.",
+  "All descendants a fixed number of steps ahead occupy one predictable interval, even before the intervening comparisons finish.",
+  "Stable in-order construction makes duplicate selection independent of the shape of the final level."
+]
+drawbacks = [
+  "The physical slot no longer gives the insertion position directly. A rank table adds storage and a possible cache miss.",
+  "Prefetching may consume scarce memory bandwidth, especially with many simultaneous readers.",
+  "Large records reduce the number of candidate descendants per line. Indirect keys can introduce another dependent load."
+]
+implementation = "moderate"
+difficulty_reason = "The baseline needs careful separation of slot numbers, sorted positions and the missing-result marker. Optimized paths also require proofs for child arithmetic, partial levels and prefetch addresses."
+failure_modes = [
+  "Stopping on equality can return a later duplicate and therefore the wrong payload.",
+  "Choosing the middle of each sorted subarray without accounting for the incomplete final level can create holes or drop records.",
+  "Index wraparound can redirect a descent to the root or outside the allocation."
+]
+supersession = "unknown"
+selection_advice = "Measure complete application lookups, including rank or payload retrieval. If layout construction costs T extra time and saves D time per lookup, require more than T/D queries per rebuild when D is positive. A nonpositive D gives no time-based break-even point."
+portability = "The core algorithm needs no architecture-specific instructions. Inspect generated code for conditional moves and confirm actual cache-line size before tuning."
+
+[[relations]]
+kind = "alternative"
+target = "Conventional binary search"
+reason = "The sorted layout gives insertion ranks directly and supports contiguous scans. The Eytzinger layout clusters upper nodes, which conventional midpoint probes distribute across the array."
+sources = ["array-layouts"]
+
+[[relations]]
+kind = "alternative"
+target = "Branchless binary search on a sorted array"
+reason = "Conditional selection can reduce branch mispredictions in both layouts. In a sorted array the next few possible midpoints can occupy separate lines, making a single useful lookahead address harder to choose."
+sources = ["array-layouts"]
+
+[[relations]]
+kind = "alternative"
+target = "Implicit B-tree"
+reason = "A wider node can resolve several ordering decisions after one cache-line fetch. Eytzinger search uses one comparison per level and can overlap future line fetches with current work."
+
+[[relations]]
+kind = "alternative"
+target = "SwissTable"
+entry = "swiss-table"
+reason = "SwissTable answers exact hash lookups in a mutable map with expected constant probes. The Eytzinger layout keeps ordered keys and supports lower-bound and range scans."
+
+[contract]
+inputs = """
+Build from n records A[0..n) in nondecreasing key order under a strict weak ordering less. Two keys a,b are equivalent when neither less(a,b) nor less(b,a) holds. Searches take a query key comparable under the same ordering. Rank conversion takes a layout slot in [0,n]. Slot 0 denotes the end result. The rank of a record refers to its original position in this sorted input.
+"""
+outputs = """
+Build returns an immutable layout E with live slots 1 through n. Lower-bound returns the slot of the earliest sorted record whose key is not less than the query, or 0 if none exists. Exact lookup returns the slot of the earliest equivalent record or 0. Sorted-rank returns a zero-based position for a live slot and n for slot 0. Applying sorted-rank to a lower-bound result yields the insertion position before all equivalent keys.
+"""
+preconditions = [
+  "The comparator is deterministic and consistent over records and queries. Any floating-point NaNs must have an explicit consistent ordering or be excluded.",
+  "Keys and any referenced comparison data remain stable for the lifetime of the layout. Referenced payloads remain valid while in use."
+]
+postconditions = [
+  "Build preserves the input and stores each input record once. In-order traversal reproduces the original sequence including the order of equivalent records.",
+  "All queries leave the layout unchanged. A returned live slot identifies the original record and its associated payload."
+]
+errors = [
+  "Reject descending adjacent input keys as unsorted-input before publishing a layout. Reject a rank argument outside [0,n] as invalid-slot.",
+  "Check n+1, array byte sizes, alignment padding and any rank table size before allocation. Report size-overflow for an unrepresentable size and allocation-failure for unavailable storage. Release partial output and preserve the input."
+]
+edge_cases = [
+  "For n = 0 both searches return 0 and sorted-rank(0) is 0. No query reads slot 0.",
+  "Below the minimum, lower-bound selects rank 0. Above the maximum it returns slot 0, which converts to rank n.",
+  "If every key is equivalent to the query, both searches select rank 0 even when the root holds an equivalent key.",
+  "The final level fills from the left. A node can have a left child alone. No absent node requires a padding key."
+]
+freedom = [
+  "Use recursion or an explicit construction stack. Store compact keys and parallel payloads if each slot still identifies its original record.",
+  "Use a rank table or compute ranks from the tree shape. Branchless selection, alignment and safe prefetch hints are optional."
+]
+
+[method]
+state = """
+Allocate n+1 slots with slot 0 unused. The root is 1 when n > 0. For a live slot i the mathematical children are 2*i and 2*i+1, and the parent is floor(i/2). A child exists only if its index is at most n. Nodes at depth d occupy the existing part of [2^d, 2^(d+1)-1]. All sorted positions are zero-based. The baseline records R[i], the original sorted position of E[i], in a parallel table.
+"""
+steps = """
+1. Build. Validate adjacent pairs and sizes. Set k = 0. If n > 0 call fill(1). For a live i, fill(i) performs the following actions in order.
+   a. If i <= floor(n/2), call fill(2*i).
+   b. Copy A[k] to E[i], set R[i] = k and increment k.
+   c. If i <= floor((n-1)/2), call fill(2*i+1).
+   Publish only after k = n. These guards precede the multiplications. The right-child guard is evaluated only for nonempty trees.
+
+2. Lower-bound for x. If n = 0 return 0. Set i = 1 and best = 0. Repeat at a live slot.
+   a. Let b = 1 if less(key(E[i]), x), otherwise 0.
+   b. If b = 0 set best = i, including on equality.
+   c. If i > floor((n-b)/2), return best. Otherwise set i = 2*i+b.
+   Here n >= 1 and b is either 0 or 1. The guard prevents overflow even where a hypothetical missing child would be unrepresentable.
+
+3. Exact lookup. Let s = lower-bound(x). If s = 0 return 0. If less(x, key(E[s])) return 0. Otherwise return s. Step 2 already established that key(E[s]) is not less than x.
+
+4. Sorted-rank. Validate s. Return n for s = 0, otherwise return R[s]. For an insertion position always use the slot returned by lower-bound. An exact miss alone cannot distinguish a gap inside the data from a query above every key.
+"""
+correctness = """
+Slots 1..n form a connected complete tree because every nonroot slot has a smaller live parent. Each child has a unique parent, so fill visits every slot once. Its left subtree consumes an earlier contiguous run of input records and its right subtree a later run. This establishes the search order and preserves the identity of duplicates.
+
+During lower-bound, best is the earliest qualifying visited candidate or 0. A key less than x eliminates its node and the entire left subtree. Otherwise the node qualifies and every record in its right subtree comes later, leaving only the left subtree able to improve best. Continuing left on equality preserves the earliest equivalent record. Each step increases depth until a missing child proves no improvement remains. The final reverse comparison distinguishes an exact hit from the next greater key. Construction recorded the exact inverse permutation in R.
+"""
+pitfalls = [
+  "Slot 0 is a control value. Never compare its contents or dereference a missing search result.",
+  "The zero-based child formulas 2*i+1 and 2*i+2 do not apply to this one-based layout.",
+  "For five input records the root has sorted rank 3. A naive midpoint split at rank 2 gives the wrong complete-tree shape.",
+  "A prefetch instruction that tolerates inaccessible memory does not make invalid pointer arithmetic legal. Check the index before forming the address.",
+  "A branchless source expression does not guarantee branchless machine code. Inspect the compiled comparison path with the actual comparator and optimization settings."
+]
+optimizations = [
+  "Branchless direction selection replaces the candidate update with best = select(b == 0, i, best). Use the bit b directly in the child calculation. The loop exit still has a branch. If an unsigned index type can represent 2*n+1 as proved by n <= floor((MAX-1)/2), use while i <= n and form the missing child safely. Otherwise retain the guarded baseline.",
+  "Candidate-free recovery is optional when the full exit index j is representable. For n > 0 start at i = 1 and descend to j > n. Strip trailing one bits from j by shifting right one bit at a time while j is odd, then shift once more. The result is the last node where a left edge was taken, or 0 for an all-right path. Each edge appends one direction bit. Avoid shifts by the word width and zero-input bit scans in an intrinsic implementation.",
+  "For line width L and fixed key stride w with L/w = 2^d, align the address of E[0] to L bytes. Descendants d edges below i have indices i*2^d through i*2^d+2^d-1, clipped to n. They share one aligned line. Before comparing at i, prefetch E[i*2^d] only if i <= floor(n/2^d). Require a representable factor. For 64-byte lines and 4-byte keys, one hint covers all 16 possible nodes four edges ahead. Separate rank and payload arrays preserve this stride.",
+  "Without R, replay the path to a live slot s using the bits of s after the leading 1, most significant first. Start with subtree size m = n and base = 0. For m = 1 let left = 0. Otherwise let p be the largest power of two <= m, h = p div 2 and left = h-1 + min(h, m-(p-1)). This counts the full levels and the left share of the last level. For bit 0 set m = left. For bit 1 add left+1 to base and subtract left+1 from m. Recompute left after each descent. Return base+left at the target. Use integer bit width to compute p. This costs logarithmic time and constant extra words."
+]
+implementation_notes = [
+  "Alignment is relative to the unused slot. Aligning slot 1 instead shifts a full descendant group across a line boundary.",
+  "A prefetch is a hint. Disable it when memory bandwidth is saturated or when the keys already fit in fast cache. A line that holds a non-power-of-two number of keys needs a separate alignment analysis.",
+  "For indirect records keep keys contiguous and fetch the payload only for the winning slot. Compare against an equally compact sorted baseline.",
+  "To recover the entire sorted sequence, perform an in-order walk. Scanning E in physical order visits the tree by level."
+]
+example = """
+Use A = [2,4a,4b,7,9,12], where a and b identify two records with key 4. The in-order slot sequence is 4,2,5,1,6,3. Physical slots 1..6 contain [7,4a,12,2,4b,9] and R = [3,1,5,0,2,4]. For x = 4, visit 1,2,4. At slot 2 equality saves 4a and continues left. At 4 the key 2 sends the search right to a missing child. Return slot 2, sorted rank 1. For x = 8 the lower bound is slot 6, rank 4, while exact lookup returns 0.
+"""
+
+[[invariants]]
+id = "permutation"
+statement = "The k filled slots in in-order visit order contain A[0..k) with their original ranks. At completion R is a bijection from live slots onto [0,n)."
+when = "After each construction write and throughout the published layout's lifetime."
+
+[[invariants]]
+id = "candidate"
+statement = "The first qualifying record, if any, is either best or in the remaining subtree. Every record in that subtree precedes a nonzero best in sorted order."
+when = "At each lower-bound loop entry."
+
+[[invariants]]
+id = "addresses"
+statement = "Each actual key access uses a live slot. No child or prefetch address is formed by overflowing index arithmetic."
+when = "Before every array access or prefetch."
+
+[[operations]]
+id = "build"
+behavior = "Validate and rearrange the ordered input into an immutable complete tree by step 1."
+invariants = ["permutation", "addresses"]
+
+[[operations]]
+id = "lower-bound"
+behavior = "Select the first qualifying record by step 2, returning a one-based slot or 0."
+invariants = ["permutation", "candidate", "addresses"]
+
+[[operations]]
+id = "exact"
+behavior = "Apply step 3 to the lower-bound candidate to return the first equivalent record or 0."
+invariants = ["permutation", "candidate", "addresses"]
+
+[[operations]]
+id = "sorted-rank"
+behavior = "Convert a slot to its original zero-based sorted position or convert the end marker to n by step 4."
+invariants = ["permutation", "addresses"]
+
+[complexity]
+symbols = ["n = number of records", "h = 0 for an empty tree, otherwise floor(log2(n))+1 levels", "w = bytes per key slot", "r = bytes per rank entry"]
+model = "Word RAM with constant-cost comparisons, fixed-width keys, constant-time record copies and representable indices. Count comparator invocations separately for variable-cost comparisons."
+space = "The baseline output needs (n+1)*(w+r) bytes before padding and payloads. Construction adds O(1+h) stack words. The source remains live during construction. Omitting R saves (n+1)*r bytes. Queries use O(1) words."
+reason = "A complete tree has at most h nodes on a root-to-leaf path. Each descent makes one comparison. Build writes each live slot once after at most n-1 adjacent checks for nonempty input. R maps each live slot by direct indexing."
+
+[[costs]]
+operation = "build"
+worst = "Theta(1+n)"
+typical = "A successful build always reads the full sequence and writes all records. The partial final level changes placement but not the number of copies."
+auxiliary = "O(1+h) stack words excluding output."
+
+[[costs]]
+operation = "lower-bound"
+worst = "Theta(1+h), at most h key comparisons"
+typical = "For n > 0 a path to a missing child visits h or h-1 nodes, even on an equal key."
+auxiliary = "O(1)"
+
+[[costs]]
+operation = "exact"
+worst = "Theta(1+h), at most h+1 key comparisons"
+typical = "The lower-bound walk dominates. One reverse comparison is needed if a candidate exists."
+auxiliary = "O(1)"
+
+[[costs]]
+operation = "sorted-rank"
+worst = "Theta(1) with R, O(1+h) with path replay"
+typical = "Slot 0 needs no table load. A live slot requires one indexed rank read or one arithmetic step per path level."
+auxiliary = "O(1)"
+
+[[performance]]
+id = "snapshot"
+operation = "build"
+basis = "analytical"
+workload = "Build 10000000 four-byte keys with four-byte ranks from a validated sorted sequence. Retain the source."
+environment = "One CPU thread, contiguous in-memory arrays and sufficient address space."
+expectation = "The output uses 80000008 bytes before padding. With the 40000000 source bytes, the three arrays occupy 120000008 bytes. The construction stack has at most 24 live nodes."
+bottlenecks = ["Output writes at multiple depths", "Allocation and first-touch page costs"]
+sensitivity = "Wider ranks and inline payloads increase the write volume. Reusing the sorted input directly eliminates the conversion."
+comparison = "Conventional sorted-array binary search can use the original 40000000 bytes alone."
+evidence = "Two arrays of 10000001 four-byte slots plus the original array. The highest live index lies between 2^23 and 2^24."
+limitations = "This calculation excludes allocator overhead and predicts storage only."
+
+[[performance]]
+id = "cache-sweep"
+operation = "lower-bound"
+basis = "published"
+workload = """
+Two million random queries per length. The keys are the first n positive odd unsigned 32-bit integers. Queries are uniform integers from 0 through 2*n inclusive, giving about half hits. Four approximate readings from the published logarithmic sweep are listed below. Each row gives elapsed seconds per batch in this order: conventional branchy sorted search, branchless sorted search without prefetch and aligned branchless Eytzinger search with prefetch.
+
+n = 1000          | 4000 key bytes       | L1          | 0.10 | 0.06 | 0.08
+n = 31622         | 126488 key bytes     | L2          | 0.15 | 0.08 | 0.09
+n = 1000000       | 4000000 key bytes    | L3          | 0.24 | 0.19 | 0.12
+n = 1000000000    | 4000000000 key bytes | main memory | 0.90 | 1.29 | 0.46
+"""
+environment = "Single-threaded Intel Core i7-4790K, 32 KiB L1 data, 256 KiB L2, 8 MiB shared L3, 64-byte lines, 4 KiB pages. Ubuntu 14.04, GCC 4.8.4, C++11, -O4 -march=native. Key-array footprint determines the tier labels."
+expectation = "Branchless sorted search was competitive or faster on the two smaller arrays. The aligned prefetched Eytzinger variant finished first among these three on the larger arrays. At one billion keys the branchless sorted variant was the slowest."
+bottlenecks = ["Branch mispredictions on random directions", "Dependent loads after last-level cache misses", "Bandwidth consumed by speculative and prefetched lines"]
+sensitivity = "Random queries make direction prediction difficult. A small hot subset, wider records or many readers can change the ranking. On large arrays speculative execution can start useful loads in a branchy implementation."
+comparison = "All three columns use the same published study and query model. The last column combines layout, conditional selection, alignment and explicit prefetching. Figure 11 also shows that removing prefetch can substantially worsen Eytzinger performance on the largest inputs."
+evidence = "Khuong and Morin, section 3, figures 6 and 7 for sorted arrays and figures 11 and 12 for Eytzinger. Times are approximate visual readings from plotted points, rounded to hundredths of a second. They include the test harness. No raw trial statistics were inferred."
+limitations = "Historical hardware and compiler. The study used distinct keys and its own search routines. These timings exclude layout construction and the additional sorted-rank conversion specified here. Small differences can be within chart-reading precision. The data do not establish a universal crossover."
+sources = ["array-layouts"]
+
+[[performance]]
+id = "exact-duplicates"
+operation = "exact"
+basis = "judgment"
+workload = "Repeated random lookups on ten million 32-bit keys with runs of eight equal keys. Half the queries hit. Payloads are separate."
+environment = "One out-of-order CPU core with 64-byte lines, warm upper levels, data larger than last-level cache."
+expectation = "A hit continues to the earliest equivalent record. The last reverse comparison often reuses a recently visited key. Loading a separate payload can add a cold access after the walk."
+bottlenecks = ["Dependent key loads", "Comparator cost", "Payload locality"]
+sensitivity = "If most queries repeat one key, upper and lower nodes on that path can remain cached. Expensive indirect comparisons reduce the relative benefit of layout changes."
+comparison = "A sorted lower-bound followed by equivalence testing implements the same duplicate rule. A search that stops at any equal key answers a different question."
+evidence = "Both searches walk to a missing child or empty interval. The additional equivalence test reads an existing candidate."
+limitations = "Qualitative prediction. The published distinct-key timings do not measure duplicate-heavy exact lookups."
+
+[[performance]]
+id = "rank-access"
+operation = "sorted-rank"
+basis = "judgment"
+workload = "Uniform random successful lookups over 100 million records, with a separate 400 MB rank array of four-byte entries."
+environment = "One CPU thread, DRAM-resident rank table larger than cache, fixed-size unsigned indices."
+expectation = "Rank lookup can add a dependent cache miss after the winning slot becomes known. Replaying the path avoids that load at the cost of additional integer operations."
+bottlenecks = ["Rank-table locality", "Dependency on the final slot"]
+sensitivity = "Repeated queries to a small key range improve table reuse. Applications needing only a key or slot can omit rank conversion."
+comparison = "A sorted-array lower bound already returns the rank. Compare end-to-end timings when rank is part of the result."
+evidence = "The key-only traversal need not touch any rank entry. With a separate array, key and rank normally occupy different lines."
+limitations = "The faster choice depends on cache pressure and integer instruction costs."
+
+[[observations]]
+scenario = "cache-sweep"
+metric = "latency"
+unit = "s"
+statistic = "single"
+value = 0.10
+scope = "Approximate plotted batch duration for 2000000 searches, n = 1000, branchy sorted. One chart reading, including harness overhead."
+
+[[observations]]
+scenario = "cache-sweep"
+metric = "latency"
+unit = "s"
+statistic = "single"
+value = 0.06
+scope = "Approximate plotted batch duration for 2000000 searches, n = 1000, branchless sorted without prefetch. One chart reading, including harness overhead."
+
+[[observations]]
+scenario = "cache-sweep"
+metric = "latency"
+unit = "s"
+statistic = "single"
+value = 0.08
+scope = "Approximate plotted batch duration for 2000000 searches, n = 1000, aligned branchless Eytzinger with prefetch. One chart reading, including harness overhead."
+
+[[observations]]
+scenario = "cache-sweep"
+metric = "latency"
+unit = "s"
+statistic = "single"
+value = 0.15
+scope = "Approximate plotted batch duration for 2000000 searches, n = 31622, branchy sorted. One chart reading, including harness overhead."
+
+[[observations]]
+scenario = "cache-sweep"
+metric = "latency"
+unit = "s"
+statistic = "single"
+value = 0.08
+scope = "Approximate plotted batch duration for 2000000 searches, n = 31622, branchless sorted without prefetch. One chart reading, including harness overhead."
+
+[[observations]]
+scenario = "cache-sweep"
+metric = "latency"
+unit = "s"
+statistic = "single"
+value = 0.09
+scope = "Approximate plotted batch duration for 2000000 searches, n = 31622, aligned branchless Eytzinger with prefetch. One chart reading, including harness overhead."
+
+[[observations]]
+scenario = "cache-sweep"
+metric = "latency"
+unit = "s"
+statistic = "single"
+value = 0.24
+scope = "Approximate plotted batch duration for 2000000 searches, n = 1000000, branchy sorted. One chart reading, including harness overhead."
+
+[[observations]]
+scenario = "cache-sweep"
+metric = "latency"
+unit = "s"
+statistic = "single"
+value = 0.19
+scope = "Approximate plotted batch duration for 2000000 searches, n = 1000000, branchless sorted without prefetch. One chart reading, including harness overhead."
+
+[[observations]]
+scenario = "cache-sweep"
+metric = "latency"
+unit = "s"
+statistic = "single"
+value = 0.12
+scope = "Approximate plotted batch duration for 2000000 searches, n = 1000000, aligned branchless Eytzinger with prefetch. One chart reading, including harness overhead."
+
+[[observations]]
+scenario = "cache-sweep"
+metric = "latency"
+unit = "s"
+statistic = "single"
+value = 0.90
+scope = "Approximate plotted batch duration for 2000000 searches, n = 1000000000, branchy sorted. One chart reading, including harness overhead."
+
+[[observations]]
+scenario = "cache-sweep"
+metric = "latency"
+unit = "s"
+statistic = "single"
+value = 1.29
+scope = "Approximate plotted batch duration for 2000000 searches, n = 1000000000, branchless sorted without prefetch. One chart reading, including harness overhead."
+
+[[observations]]
+scenario = "cache-sweep"
+metric = "latency"
+unit = "s"
+statistic = "single"
+value = 0.46
+scope = "Approximate plotted batch duration for 2000000 searches, n = 1000000000, aligned branchless Eytzinger with prefetch. One chart reading, including harness overhead."
+
+[[checks]]
+id = "fixtures"
+operations = ["build", "lower-bound", "exact", "sorted-rank"]
+kind = "example"
+procedure = "Build from a. For build return the live key slots and corresponding ranks in physical order, omitting slot 0. For search return the slot for x. For sorted-rank return the position for s."
+acceptance = "Match the exact JSON result or designated error."
+cases = ["partial", "first-equal", "gap", "gap-miss", "above", "empty", "live-rank", "end-rank", "invalid", "descending"]
+
+[[cases]]
+id = "partial"
+operation = "build"
+input = '{"a":[2,4,4,7,9,12]}'
+expected = '{"keys":[7,4,12,2,4,9],"ranks":[3,1,5,0,2,4]}'
+
+[[cases]]
+id = "first-equal"
+operation = "exact"
+input = '{"a":[2,4,4,7,9,12],"x":4}'
+expected = '2'
+
+[[cases]]
+id = "gap"
+operation = "lower-bound"
+input = '{"a":[2,4,4,7,9,12],"x":8}'
+expected = '6'
+
+[[cases]]
+id = "gap-miss"
+operation = "exact"
+input = '{"a":[2,4,4,7,9,12],"x":8}'
+expected = '0'
+
+[[cases]]
+id = "above"
+operation = "lower-bound"
+input = '{"a":[1,1,1,1],"x":2}'
+expected = '0'
+
+[[cases]]
+id = "empty"
+operation = "lower-bound"
+input = '{"a":[],"x":0}'
+expected = '0'
+
+[[cases]]
+id = "live-rank"
+operation = "sorted-rank"
+input = '{"a":[2,4,4,7,9,12],"s":6}'
+expected = '4'
+
+[[cases]]
+id = "end-rank"
+operation = "sorted-rank"
+input = '{"a":[1,1,1],"s":0}'
+expected = '3'
+
+[[cases]]
+id = "invalid"
+operation = "sorted-rank"
+input = '{"a":[1,2],"s":3}'
+error = "invalid-slot"
+
+[[cases]]
+id = "descending"
+operation = "build"
+input = '{"a":[1,3,2]}'
+error = "unsorted-input"
+
+[[checks]]
+id = "all-small-sequences"
+operations = ["build", "lower-bound", "exact", "sorted-rank"]
+kind = "differential"
+invariants = ["permutation", "candidate", "addresses"]
+procedure = "For each length 0 through 16 enumerate every nondecreasing sequence over {0,2,4,6}. Give each record its input position as payload. Test every integer query from -1 through 7. Compare guarded traversal and exit-index recovery with the first sorted position meeting the lower-bound predicate. Compare table and path ranks for every slot including 0."
+acceptance = "In-order payloads are exactly 0 through n-1. Both searches select the same lower-bound slot. Exact lookup returns that slot only on equivalence. Every converted rank equals its sorted reference, including n at the end."
+
+[[checks]]
+id = "index-limits"
+operations = ["build", "lower-bound", "exact", "sorted-rank"]
+kind = "property"
+invariants = ["addresses"]
+procedure = "Use an arbitrary-width arithmetic oracle. For each simulated unsigned width 8, 16, 32 and 64 test nonempty n at 2^j-1, 2^j and 2^j+1 within range for every representable power of two. Include MAX and MAX-1. Without allocation, test live slots around floor(n/2), floor(n/16), 1 and n. Compare both child guards and the four-level prefetch guard to mathematical index tests. Separately check the n+1 allocation guard."
+acceptance = "No guard accepts an index outside 1..n. Every existing child passes its guard. The unguarded exit-index variant is enabled only when 2*n+1 fits. No allocation length wraps."
+
+[[checks]]
+id = "target-machine"
+operations = ["build", "lower-bound", "exact", "sorted-rank"]
+kind = "benchmark"
+procedure = """
+Record CPU, compiler, options, cache capacities, line size, page size and thread count. Pin one worker when possible. Use four-byte odd keys 2*i+1 with n small enough to represent 2*n. Pick lengths at half and twice each cache capacity in keys and one footprint at least four times the last-level cache within physical memory. Also test neighboring non-power-of-two lengths. Generate the same two million uniform queries over 0..2*n for each variant using a recorded generator and seed.
+
+Compare branchy sorted lower-bound, conditional-select sorted lower-bound and Eytzinger with and without guarded aligned prefetch. Verify generated code and compare all results to a sorted oracle outside timing. Time construction separately. Warm each variant once, rotate their order across at least seven timed batches and consume results in an observable checksum. For key-only tests consume the selected key or the same end marker. Repeat for sorted ranks and exact hits with identical output semantics. Report median batch time, spread, bytes allocated and build break-even for each length.
+"""
+acceptance = "Require identical answers before reporting timing. Distinguish key-only and rank-returning workloads, identify actual cache tiers and disclose any untested sizes. No speedup is required for correctness."
+
+[[sources]]
+id = "array-layouts"
+kind = "paper"
+title = "Array Layouts for Comparison-Based Searching"
+authors = ["Paul-Virak Khuong", "Pat Morin"]
+year = 2017
+locator = "https://arxiv.org/pdf/1509.05053"
+note = "Manuscript dated March 14, 2017. Section 3 describes the workload and compiler. Figures 6, 7, 11 and 12 supply the approximate batch timings. The present entry adds explicit duplicate semantics and sorted-position recovery."

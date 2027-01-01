@@ -1,0 +1,364 @@
+[spec]
+format = "1.3"
+format_url = "https://algspec.org/formats/1.3/"
+id = "fast-content-defined-chunking"
+version = "1.0.3"
+canonical_url = "https://algspec.org/specs/fast-content-defined-chunking-1.0.3.toml"
+title = "FastCDC — Fast content-defined chunking"
+summary = "Split a byte stream into bounded, variable-length chunks that can realign after insertions and deletions. This 2016 profile skips the minimum prefix and applies two Gear masks to concentrate cuts around a target size."
+status = "published"
+independent_ai_review = ""
+human_review = ""
+language = "en"
+updated = "2027-01-01"
+change = "Updated specification authors to follow Algorithm Specification 1.3 credit guidance. No changes to algorithm behavior."
+authors = ["OpenAI GPT Astra 6.3 (medium)", "Carlos Reyes"]
+license = "CC0-1.0"
+origin = "Based on Xia et al., USENIX ATC 2016. This entry pins the scalar fastcdc-rs v2016 cut convention, unseeded Gear table and normalization level 1. Power-of-two targets and strict size ordering define a portable subset. The mask constants and table recipe below govern reproduction."
+
+[classification]
+kind = "algorithm"
+domains = ["storage", "backup", "file-synchronization", "version-control"]
+tasks = ["content-defined-chunking", "stream-segmentation", "deduplication"]
+techniques = ["rolling-hash", "gear-hash", "cut-point-skipping", "chunk-size-normalization"]
+inputs = ["byte-stream"]
+access = ["sequential", "streaming"]
+execution = ["serial"]
+properties = ["deterministic", "exact", "online"]
+aliases = ["FastCDC", "Fast Content-Defined Chunking", "FastCDC 2016 NC level 1"]
+tags = ["variable-length-chunks", "incremental-backup", "document-archives"]
+resources = ["cpu", "storage", "bandwidth"]
+maturity = "established"
+
+[discovery]
+problems = ["Split a file or byte stream into reusable chunks even after insertions and deletions", "Reuse unchanged data between backup or archive revisions", "Find duplicate variable-length regions without fixed block boundaries"]
+search_terms = ["content defined chunking", "rolling hash file deduplication", "fastcdc gear hash", "variable length data chunks", "backup deduplication chunking"]
+common_applications = ["Incremental backup and document archives", "File synchronization and cloud storage", "Version control for large binary files", "Deduplicating object storage"]
+
+[assessment]
+applications = [
+  "In a backup or document archive, reuse long unchanged regions across file revisions even when an edit shifts their offsets.",
+  "In synchronization and cloud storage, send a manifest of verified chunk identifiers and transfer only missing content.",
+  "In a version store for large binaries, share chunks across revisions without interpreting the file format."
+]
+avoid = [
+  "Prefer fixed blocks for naturally aligned page updates or direct addressing by block number.",
+  "Expect little reuse when compression or encryption changes most of the byte stream between revisions.",
+  "Use the repository’s existing chunker when its boundaries are already part of a compatibility contract."
+]
+strengths = ["The Gear update needs one table lookup, shift and addition per tested byte.", "Skipping saves work on every full chunk. Two masks reduce the frequency of very short and very long chunks relative to a single fixed cut probability."]
+drawbacks = ["Variable offsets require a manifest or index for random access.", "Minimum-size skipping can miss a useful alignment point. Repetitive inputs can force cuts at the maximum.", "Content-dependent lengths complicate parallel partitioning."]
+implementation = "moderate"
+difficulty_reason = "A streaming implementation must distinguish a candidate byte from the bytes already assigned, preserve state across reads and switch masks at exactly the target."
+failure_modes = ["Dropping the triggering byte corrupts reconstruction.", "Resetting at every read makes deduplication depend on buffer size.", "Using the Gear state as a chunk ID can merge unrelated payloads."]
+supersession = "unknown"
+selection_advice = "Start with 2 KiB minimum, 8 KiB target and 64 KiB maximum. Compare unique payload bytes plus manifest and index costs on real revision pairs. Smaller chunks can preserve more data around edits but increase lookup and metadata costs."
+portability = "Use unsigned octets, exact low-64-bit arithmetic and zero-based offsets. Store the profile version and all three sizes with repository metadata."
+
+[[relations]]
+kind = "alternative"
+target = "Fixed-size block chunking"
+reason = "Fixed blocks are simpler and directly addressable, but an insertion shifts every later boundary and defeats reuse. Content-defined cuts realign after local edits."
+
+[[relations]]
+kind = "alternative"
+target = "Rabin fingerprint chunking"
+reason = "Rabin polynomial rolling hashes also choose content-defined cuts. This profile uses a Gear hash with cut-point skipping to reduce per-byte work."
+
+[contract]
+inputs = "A finite ordered stream of octets, optionally delivered in fragments, followed by a distinct end-of-input signal. Sizes a, t and z are the minimum, target and maximum in bytes. Require a < t < z and t a power of two, in addition to the parameter bounds."
+outputs = "Emit strictly increasing exclusive end offsets in bytes, relative to stream start. With implicit initial offset 0, consecutive offsets delimit half-open ranges [start,end). Output is deterministic for the same bytes and configuration."
+preconditions = ["Supply bytes once in order. Signal completion exactly once. Keep the configuration fixed for the entire stream."]
+postconditions = ["The ranges partition the input in order, without gaps, overlap or mutation. The final end equals the input length for nonempty input.", "Every chunk has length 1 through z. Only the final chunk may be shorter than a.", "Arbitrary fragmentation, including empty intermediate reads, leaves the end offsets unchanged."]
+errors = ["Return invalid-size before consuming bytes or emitting offsets for any range, ordering or power-of-two violation.", "If a stream position cannot be represented, stop before consuming that byte and report offset-overflow. On a source failure report input-error without flushing the pending suffix. Previously emitted offsets remain valid for the processed prefix, but the manifest is incomplete."]
+edge_cases = ["Empty input emits nothing. At most a bytes at EOF form one final chunk if nonempty.", "At exactly t bytes, candidate t does not exist. At exactly z bytes, force the cut without reading byte z.", "EOF immediately after a cut emits no empty range. A matching final byte can start a one-byte tail."]
+freedom = ["Choose input buffering, offset width with checked arithmetic, and output transport. Any optimization must preserve the identical ordered ends. Chunk identity, compression, indexing and storage are separate operations."]
+
+[[parameters]]
+id = "minimum"
+type = "integer"
+meaning = "a, the number of initial bytes per chunk accepted without a Gear update."
+min = 64
+max = 1048576
+default = 2048
+guidance = "Keep a below t. Raising it skips more work but suppresses early resynchronization."
+
+[[parameters]]
+id = "target"
+type = "integer"
+meaning = "t, the byte offset where the less restrictive mask takes effect. This is a distribution control, not a guaranteed mean."
+min = 256
+max = 4194304
+default = 8192
+guidance = "Use t = 2^b for integer b from 8 through 22. Select t by balancing changed-region reuse against metadata volume."
+
+[[parameters]]
+id = "maximum"
+type = "integer"
+meaning = "z, the hard length cap in bytes, strictly greater than t."
+min = 1024
+max = 16777216
+default = 65536
+guidance = "Choose a cap that fits the downstream buffer budget. A tight cap increases forced cuts and makes boundaries more dependent on earlier offsets."
+
+[method]
+state = """
+Each stream starts with length l = 0 for the pending chunk, absolute consumed
+byte count p = 0 and unsigned 64-bit fingerprint h = 0. Share the following
+immutable tables across streams.
+
+For each j in 0..255, form exactly 64 copies of the single octet j. Compute
+the standard MD5 digest of these 64 bytes. Interpret digest bytes 0..7 in
+big-endian order as G[j]. This recipe reproduces the historical constants.
+For example, G[0] = 0x3b5d3c7d207e37dc and G[1] = 0x784d68ba91123086.
+Precompute once. There is no per-file seed or digest computation per probe.
+
+M[r] is the hexadecimal unsigned mask below. Each has r set bits. Bit
+positions matter, so substituting a contiguous mask changes the result.
+
+ 7  0000000018035100
+ 8  0000001800035300
+ 9  0000019000353000
+10  0000590003530000
+11  0000d90003530000
+12  0000d90103530000
+13  0000d90303530000
+14  0000d90313530000
+15  0000d90f03530000
+16  0000d90303537000
+17  0000d90703537000
+18  0000d90707537000
+19  0000d91707537000
+20  0000d91747537000
+21  0000d91767537000
+22  0000d93767537000
+23  0000d93777537000
+"""
+steps = """
+Validate sizes before reading. Compute b = log2(t) exactly using integer
+arithmetic. Set early = M[b+1] and late = M[b-1].
+
+For each incoming byte x, preserving state between fragments:
+    Check that p + 1 is representable.
+    if l >= a:
+        h = (2*h + G[x]) mod 2^64
+        mask = early if l < t else late
+        if (h AND mask) == 0:
+            emit p
+            l = 0
+            h = 0
+    Assign x to the pending chunk.
+    p = p + 1
+    l = l + 1
+    if l == z:
+        emit p
+        l = 0
+        h = 0
+
+At successful end of input:
+    if l > 0: emit p
+    terminate
+
+At a mask hit the tested byte x belongs to the NEXT chunk. Its contribution
+to the old fingerprint is discarded on reset. It counts as the first skipped
+byte in the new chunk. A forced cut occurs after accepting the z-th byte.
+"""
+correctness = """
+Before each byte, the emitted ranges cover [0,p-l) and the pending range
+covers [p-l,p). A mask hit closes precisely that pending range. Appending x
+once extends coverage by one, and reaching z closes the entire pending range.
+The minimum gate prevents early cuts. EOF closes only a nonempty remainder.
+Each iteration consumes one byte and performs bounded work.
+
+After k consecutive Gear updates, the oldest contribution is multiplied by
+2^(k-1). Any state preceding 64 common updates vanishes modulo 2^64. Thus
+two scans in a common suffix can recover equal fingerprints despite an
+insertion or deletion. They must still be testing compatible positions and
+masks. Once they cut at the same relative point in that suffix, both reset,
+so all subsequent boundaries align by induction. Skipping, different mask
+phases or forced cuts can prevent this. No finite resynchronization distance
+is promised.
+"""
+pitfalls = [
+  "Test the length before accepting the candidate. Returning index+1 changes the profile.",
+  "The first a bytes never enter Gear. Hashing them while merely suppressing cuts changes the first eligible decisions.",
+  "A short read need not be EOF. Keep p, l and h until the source explicitly completes.",
+  "Gear omits the prefix and may include a byte outside the chunk. For deduplication, compute a separate content identifier over exactly [start,end), look up candidates by identifier and length, and compare bytes when exact equality is required."
+]
+optimizations = ["Advance through a skipped prefix in blocks, splitting at a and checking offset overflow. Payload consumers must still receive the skipped bytes.", "Use separate loops for the early and late phases to remove a per-byte mask choice. Stop at the earliest hit even if evaluating multiple candidates together."]
+implementation_notes = ["A streaming payload hasher should receive x only after resolving any cut before x. Finalize and reset it at each emitted end.", "Independent files can be processed separately. Splitting a single file at arbitrary worker boundaries and resetting there changes the output."]
+example = "For a=64, t=256 and z=1024, take 64 zero bytes followed by byte 0xf8. The first 64 bytes skip Gear. G[248] AND M[9] is zero, so emit 64 before accepting 0xf8. EOF emits 65. The two lengths are 64 and 1."
+
+[[invariants]]
+id = "partition"
+statement = "Emitted ranges followed by the pending range partition [0,p). Pending length l satisfies 0 <= l < z."
+when = "After initialization and each complete byte iteration."
+
+[[invariants]]
+id = "gear"
+statement = "For current chunk bytes y, h is zero if l <= a. Otherwise h equals the sum over a <= i < l of G[y[i]] times 2^(l-1-i), reduced modulo 2^64."
+when = "Before testing the next byte."
+
+[[invariants]]
+id = "first-cut"
+statement = "Every nonterminal mask cut uses the earliest successful candidate in [a,z). A forced cut at z means no earlier eligible candidate matched."
+when = "Whenever a cut is emitted during byte processing."
+
+[[operations]]
+id = "chunk"
+behavior = "Consume one stream incrementally and emit exclusive ends, including any nonempty remainder on successful completion."
+invariants = ["partition", "gear", "first-cut"]
+
+[complexity]
+symbols = ["n = input bytes", "c = emitted chunks", "a = minimum bytes", "z = maximum bytes"]
+model = "Constant-time table lookup, 64-bit arithmetic, offset updates and offset emission. Input arrives in order. Excludes storage, content identification and index lookup."
+space = "O(1) working words plus 2048 bytes for Gear and 136 bytes for 17 packed masks. Storing all offsets adds O(c) words. Buffering a complete payload adds up to z bytes."
+reason = "Each byte is accepted once and tested at most once. Each chunk except possibly the last consumes at least a bytes."
+
+[[costs]]
+operation = "chunk"
+worst = "Θ(n+1) for the byte-wise procedure"
+typical = "One pass. A chunk of length L ending at a mask hit uses L-a+1 updates including lookahead. A forced or EOF chunk uses max(0,L-a)."
+io = "Read n bytes sequentially and write c offsets. No seek or reread is required."
+
+[[performance]]
+id = "normalization"
+operation = "chunk"
+basis = "analytical"
+workload = "Long high-entropy stream with a=2048, t=8192 and z=65536. Ignore the final partial chunk and model candidate hits as independent."
+environment = "Single CPU thread, resident Gear table and buffered input. Count logical operations and chunk lengths without downstream hashing or I/O delays."
+expectation = "Estimated mean length is 9987 bytes with standard deviation 4914 bytes. Roughly 79.5% of bytes require a Gear update. The 8192-byte target marks the change in cut probability."
+bottlenecks = ["Serial dependence between fingerprint updates.", "Table loads and candidate tests."]
+sensitivity = "Repeated bytes violate the independence model. Under this profile a long all-zero stream with default sizes reaches the cap repeatedly."
+comparison = "Fixed 8192-byte blocks have zero interior length variance. A conventional single-mask Rabin model with the same bounds and per-candidate probability 1/8192 gives mean 10236 bytes and standard deviation 8164 bytes. Normalization narrows the modeled spread."
+evidence = """
+Set S(0)=1. For i=0 through z-1 let S(i+1)=S(i)*(1-p_i).
+Use p_i=0 below a, 1/16384 for a <= i < t and 1/4096 thereafter.
+Then S(i)=Pr(length>i). Sum S(i) over 0..z-1 for the mean and
+(2i+1)*S(i) for the second moment. Subtract the squared mean for variance.
+The update fraction is (mean-a+1-S(z))/mean. For the Rabin comparison
+use 1/8192 throughout the eligible region.
+"""
+limitations = "These are idealized probability calculations. Actual Gear and Rabin candidates can be correlated. The baselines match nominal targets, not realized means."
+
+[[performance]]
+id = "revision-reuse"
+operation = "chunk"
+basis = "judgment"
+workload = "Successive 1 GiB file revisions with sparse one-byte insertions and deletions separated by long unchanged spans. Compare default FastCDC, fixed 8 KiB blocks and single-mask sliding-window Rabin with the same nominal sizes."
+environment = "One CPU core scanning buffered files from memory. Consider boundary throughput separately from a second stage verifying duplicate payloads."
+expectation = "Fixed blocks require the least boundary work. Expect FastCDC to scan faster than traditional byte-wise Rabin. Both content-defined methods can recover unchanged suffix chunks and often reuse substantially more bytes than fixed blocks after shifts."
+bottlenecks = ["Per-byte fingerprint arithmetic for chunking.", "Content hashing, index reads and verification can dominate end-to-end throughput."]
+sensitivity = "Aligned overwrites favor fixed blocks. Frequent edits or repeated forced cuts can reduce reuse in both content-defined schemes. FastCDC may skip a cut that Rabin finds."
+comparison = "Fixed offsets stay displaced after a one-byte insertion until alignment is restored. Traditional Rabin removes an outgoing byte from a rolling window and processes the incoming byte. FastCDC skips prefixes and needs no outgoing-byte lookup. Neither content-defined method always wins on reuse."
+evidence = "The operation counts explain the throughput prediction. The shared-boundary argument explains reuse. Xia et al. report similar deduplication to classic Rabin in their study."
+sources = ["xia"]
+limitations = "Qualitative prediction for this profile. Implementation, corpus, actual mean length and storage path affect the ranking. No portable speedup factor is assumed."
+
+[[checks]]
+id = "vectors"
+kind = "example"
+operations = ["chunk"]
+cases = ["empty", "short", "minimum-hit", "cap", "mixed", "insert", "defaults", "bad-target", "bad-order"]
+procedure = "Use sizes [a,t,z]. Generate n zero bytes for zero or the first n output bytes of SHAKE128 on the seven ASCII bytes FastCDC for shake. If present, insert the decimal octet at the zero-based position specified by insert=[position,octet] before chunking."
+acceptance = "Return exactly the listed exclusive ends or the indicated error before consuming input."
+
+[[checks]]
+id = "fragmentation"
+kind = "differential"
+operations = ["chunk"]
+invariants = ["partition", "gear", "first-cut"]
+procedure = """
+For every valid vector, compare a stateful byte scan against a whole-buffer
+oracle. At each start s set r=min(z,n-s), h=0. For i=a through r-1 update
+h with byte s+i and apply M[b+1] below t or M[b-1] otherwise. Advance by
+the first matching i or by r if none. Repeat until s=n.
+Feed the streaming scan fragments of widths 1, 63, 64, 65, 255, 256,
+257, 1024 and 8192 in separate runs. Insert empty fragments between reads.
+For inputs of at most 2100 bytes also try every single split position.
+"""
+acceptance = "All offsets match the oracle and fixture. Concatenating the emitted slices reconstructs the input. No empty chunk is emitted."
+
+[[checks]]
+id = "edit-reuse"
+kind = "property"
+operations = ["chunk"]
+procedure = "Compare mixed and insert. Remove the inserted octet from insert and rechunk. Separately compare the original and edited payloads after their first cuts."
+acceptance = "Every edited end is one greater than the corresponding original end. All chunks after the first match byte for byte. Deletion restores the original offsets. This property is specific to this pair."
+
+[[checks]]
+id = "compare"
+kind = "benchmark"
+operations = ["chunk"]
+procedure = "Use the first 2^30 SHAKE128 output bytes for ASCII FastCDC. Insert 0x58 before each positive multiple of 16 MiB in original coordinates. Compare default FastCDC, 8192-byte blocks and a documented Rabin implementation with a 64-byte window, 13-bit zero test and the same bounds. Record its polynomial and cut convention. Warm up once and take five single-threaded in-memory runs per method. Count matched edited bytes once each using exact original chunk equality."
+acceptance = "Require reconstruction and stable boundaries on every run. Report median input MiB/s for boundary detection alone, mean and standard deviation of nonfinal lengths, and matched bytes divided by edited size. Repeat with targets tuned to comparable realized means before attributing reuse differences to the algorithm."
+
+[[cases]]
+id = "empty"
+operation = "chunk"
+input = '{"sizes":[64,256,1024],"source":"zero","n":0}'
+expected = '[]'
+
+[[cases]]
+id = "short"
+operation = "chunk"
+input = '{"sizes":[64,256,1024],"source":"zero","n":63}'
+expected = '[63]'
+
+[[cases]]
+id = "minimum-hit"
+operation = "chunk"
+input = '{"sizes":[64,256,1024],"source":"zero","n":64,"insert":[64,248]}'
+expected = '[64,65]'
+
+[[cases]]
+id = "cap"
+operation = "chunk"
+input = '{"sizes":[64,256,1024],"source":"zero","n":2100}'
+expected = '[1024,2048,2100]'
+
+[[cases]]
+id = "mixed"
+operation = "chunk"
+input = '{"sizes":[64,256,1024],"source":"shake","n":2048}'
+expected = '[264,549,815,902,1145,1890,2048]'
+
+[[cases]]
+id = "insert"
+operation = "chunk"
+input = '{"sizes":[64,256,1024],"source":"shake","n":2048,"insert":[100,88]}'
+expected = '[265,550,816,903,1146,1891,2049]'
+
+[[cases]]
+id = "defaults"
+operation = "chunk"
+input = '{"sizes":[2048,8192,65536],"source":"shake","n":65536}'
+expected = '[8477,19501,30850,36541,41328,50386,61602,65536]'
+
+[[cases]]
+id = "bad-target"
+operation = "chunk"
+input = '{"sizes":[64,300,1024],"source":"zero","n":0}'
+error = "invalid-size"
+
+[[cases]]
+id = "bad-order"
+operation = "chunk"
+input = '{"sizes":[256,256,1024],"source":"zero","n":1}'
+error = "invalid-size"
+
+[[sources]]
+id = "xia"
+kind = "paper"
+title = "FastCDC: A Fast and Efficient Content-Defined Chunking Approach for Data Deduplication"
+authors = ["Wen Xia", "Yukun Zhou", "Hong Jiang", "Dan Feng", "Yu Hua", "Yuchong Hu", "Yucheng Zhang", "Qing Liu"]
+year = 2016
+locator = "https://www.usenix.org/conference/atc16/technical-sessions/presentation/xia"
+note = "USENIX ATC 2016, pages 101–114. Original method and experimental comparisons."
+
+[[sources]]
+id = "rust"
+kind = "software"
+title = "fastcdc-rs — v2016 module"
+locator = "https://docs.rs/fastcdc/latest/src/fastcdc/v2016/mod.rs.html"
+note = "See GEAR, MASKS, cut and the normalization logic. The documentation link tracks releases. The explicit constants, cut convention and vectors in this entry fix the profile independently of future changes."

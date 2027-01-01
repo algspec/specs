@@ -1,0 +1,383 @@
+[spec]
+format = "1.3"
+format_url = "https://algspec.org/formats/1.3/"
+id = "generic-cell-rate-algorithm"
+version = "1.0.3"
+canonical_url = "https://algspec.org/specs/generic-cell-rate-algorithm-1.0.3.toml"
+title = "Generic Cell Rate Algorithm"
+summary = "Limit the sustained rate and immediate burst of each identity with one theoretical arrival timestamp. Admit a request only when its full cost fits, and report the earliest retry delay without recording rejected requests."
+status = "published"
+independent_ai_review = ""
+human_review = ""
+language = "en"
+updated = "2027-01-01"
+change = "Updated specification authors to follow Algorithm Specification 1.3 credit guidance. No changes to algorithm behavior."
+authors = ["OpenAI GPT Astra 6.3 (medium)", "Carlos Reyes"]
+license = "CC0-1.0"
+origin = "The unit-cost rule follows the virtual scheduling form of GCRA in ITU-T I.371. This entry specifies a request-oriented extension with total burst capacity, indivisible integer costs, exact rational time scaling, retry delays and per-identity atomicity."
+
+[classification]
+kind = "algorithm"
+domains = ["networking", "distributed-systems", "api-management"]
+tasks = ["rate-limiting", "traffic-policing", "admission-control"]
+techniques = ["virtual-scheduling", "lazy-evaluation", "integer-arithmetic"]
+inputs = ["timestamped-events", "weighted-stream"]
+access = ["streaming", "in-memory"]
+execution = ["serial", "concurrent"]
+properties = ["deterministic", "exact", "online", "mutable", "incremental"]
+aliases = ["GCRA", "Virtual scheduling algorithm"]
+tags = ["burst-control", "theoretical-arrival-time", "retry-after", "throttling"]
+resources = ["latency", "memory", "cpu"]
+maturity = "established"
+
+[discovery]
+problems = ["Limit each client to a sustained request rate while allowing a short burst", "Decide whether a weighted request fits within a rate limit and return how long to wait", "Enforce per-identity API quotas without storing every accepted request"]
+search_terms = ["rate limiter algorithm", "token bucket equivalent", "GCRA rate limiting", "burst tolerant throttling", "virtual scheduling rate limit"]
+common_applications = ["API gateways and tenant quotas", "Network traffic policing", "Service admission control", "Per-user request throttling"]
+
+[assessment]
+applications = [
+  "API gateways where each customer may spend a short burst and then regain capacity continuously.",
+  "Per-tenant admission control where expensive requests consume multiple units atomically.",
+  "Traffic policing for many independent streams where retaining a timestamp for every accepted event is too costly."
+]
+avoid = [
+  "A strict quota of at most N events in every rolling interval requires rolling-window semantics.",
+  "A service that must delay work, guarantee FIFO order or prevent starvation needs scheduling in addition to admission decisions.",
+  "Independent replicas without shared ordering can each admit a full burst for the same identity."
+]
+strengths = [
+  "One timestamp captures all outstanding work for a fixed policy. No background refill timer or event history is needed.",
+  "The same calculation returns an exact earliest retry tick for the requested cost under an unchanged policy and no intervening admissions.",
+  "Rejected traffic cannot extend the recovery time of an identity."
+]
+drawbacks = [
+  "A popular identity serializes decisions. A remote implementation can spend most of its time coordinating access.",
+  "The burst allowance can exceed a rolling-window quota. Heavy requests can starve if smaller ones consume newly available capacity.",
+  "The timestamp is meaningful only in its policy scale and clock domain. Restart and migration require deliberate handling."
+]
+implementation = "moderate"
+difficulty_reason = "A serial decision is short. Correct concurrent admission also requires one clock order, exact unit conversion, checked arithmetic and coordinated creation and expiry of identity state."
+failure_modes = [
+  "Counting the first request twice admits one extra unit on every fresh burst.",
+  "Checking only unit-cost eligibility before charging a larger cost overdraws the configured capacity.",
+  "Writing a rejected candidate timestamp can lock out a caller that retries frequently.",
+  "Deleting a live timestamp or racing two first requests grants unearned capacity."
+]
+supersession = "unknown"
+selection_advice = "Use GCRA when the policy is a sustained rate plus a burst. For example, 10 units per second with capacity 10 can accept 10 at time zero and nine more by 900 ms. Use an exact sliding window if those 19 admissions would violate the contract."
+
+[[relations]]
+kind = "alternative"
+target = "Fixed-window counter"
+reason = "A window identifier and count use constant state per identity. With a limit of 10 per aligned second, 10 requests at 999 ms and 10 at 1000 ms can all pass. GCRA at 10/s with capacity 10 accepts the first group and none of the second."
+
+[[relations]]
+kind = "alternative"
+target = "Sliding-window log"
+reason = "An exact log can retain one timestamp and optional cost per accepted event still in the window. It enforces a strict rolling quota and must expire old events. GCRA stores one timestamp and recovers capacity continuously. A two-counter sliding-window approximation uses constant state but has different boundary behavior."
+
+[[relations]]
+kind = "alternative"
+target = "Token bucket"
+reason = "With identical continuous refill, capacity, starting credit and indivisible costs, the two admission rules are equivalent. A conventional lazy token bucket records a balance and refill time. GCRA encodes both in one virtual time. Periodic integer refills can yield different decisions."
+
+[[relations]]
+kind = "alternative"
+target = "Continuous-state leaky bucket"
+reason = "The outstanding virtual time is equivalent to the continuously drained bucket level for the unit-cost conformance test. Neither formulation needs to enqueue the traffic."
+sources = ["itu-gcra"]
+
+[contract]
+inputs = """
+A fixed policy permits R positive integer cost units per P positive integer clock ticks and has total burst capacity B positive integer units. Each attempt supplies a stable identity and positive integer cost c, default 1. Obtain the nonnegative integer arrival tick t from the authoritative monotonic clock at the serialized decision. Test traces supply t explicitly in nondecreasing order per identity. Arbitrarily many attempts may share a tick.
+"""
+outputs = """
+Return (allowed, retry_ticks). On success return (true, 0). On temporary denial return (false, d) where d is the smallest positive whole-tick delay at which the same cost would pass if no other requests were accepted. A cost greater than B is a permanent policy mismatch and returns the error cost-exceeds-capacity without a finite delay. The limiter never sleeps, queues requests or reserves future capacity.
+"""
+preconditions = [
+  "Use the same identity partition, time origin, tick duration and policy for the lifetime of a live timestamp. All actors for one identity share one serialized state.",
+  "Use a nondecreasing time source. In production the limiter controls time. For replay, the caller supplies ordered ticks and a deterministic sequence for ties."
+]
+postconditions = [
+  "Acceptance charges the entire cost exactly once for this invocation. Denial preserves the timestamp, including absence.",
+  "An attempt changes no other identity. An idle identity recovers at most B units regardless of elapsed idle time.",
+  "A retry hint assumes no intervening accepted request. Every retry undergoes a new decision."
+]
+errors = [
+  "Reject nonpositive or nonintegral R, P or B as invalid-policy. Reject missing identities, negative or nonintegral ticks and nonpositive or nonintegral costs as invalid-input. Reject c > B as cost-exceeds-capacity before reading or creating state.",
+  "Report time-source-error if the clock fails or its authority detects regression or an incompatible epoch. A future theoretical arrival timestamp alone is normal and does not detect clock regression.",
+  "Report arithmetic-overflow when a required scaled timestamp, product, sum or result cannot be represented. Never wrap, saturate or silently reset.",
+  "On a known precommit storage or lock failure return state-unavailable. All defined errors leave the admission state unchanged. A lost reply after a possible remote commit has unknown outcome and must not be treated as a confirmed denial."
+]
+edge_cases = [
+  "With B = 1 the tolerance is zero. At most one unit is accepted at a given tick. At the exact eligibility boundary the request passes.",
+  "A request costing B requires complete recovery. A cheaper request may pass while a more expensive one is denied.",
+  "If P < R, several units of capacity can return between successive clock readings. The model still caps simultaneous cost at B.",
+  "When the stored timestamp is no later than the scaled current time, absence is equivalent. A very long idle gap creates no extra burst credit."
+]
+freedom = [
+  "Choose tick duration, monotonic clock origin, checked integer width, identity lookup structure and synchronization mechanism. Specify the tick duration to callers.",
+  "Keep recovered timestamps or remove them atomically once safe. Use a wider exact representation when needed."
+]
+concurrency = """
+Decisions are linearizable per identity. A baseline uses a stable lock or lock stripe selected by identity before lookup, samples time inside the lock, computes the decision and commits any update before releasing the lock. Readers using the same synchronization see prior commits. Serialize deletion and first creation through this same mechanism. Concurrent arrivals at a tick use the resulting serialization order. Different identities can progress independently. Blocking is allowed. No fairness, wait-free progress or atomicity across multiple identities is promised.
+"""
+
+[[parameters]]
+id = "rate-units"
+type = "integer"
+min = 1
+meaning = "R, the number of cost units replenished during P ticks."
+guidance = "Choose jointly with period-ticks. For 3 units per second on a millisecond clock use R = 3 and P = 1000."
+
+[[parameters]]
+id = "period-ticks"
+type = "integer"
+min = 1
+meaning = "P, the duration in integer ticks used to express the sustained rate. There is no periodic reset."
+guidance = "Use the actual clock frequency to express the period. Reducing R and P by a common divisor before initialization preserves the rate but changes the stored timestamp scale."
+
+[[parameters]]
+id = "burst-capacity"
+type = "integer"
+min = 1
+default = 1
+meaning = "B, the maximum total cost immediately admissible from fully recovered state, including the first unit."
+guidance = "To allow k extra unit requests beyond the first, set B = k+1. If an API uses extra burst rather than total capacity, translate explicitly. Choose B at least as large as the most expensive admissible request."
+
+[method]
+state = """
+Let T = P/R ticks per cost unit, the reciprocal of the configured rate. The theoretical arrival time (TAT) is the virtual finish time of all accepted work for an identity. For unit costs the tolerance is tau = (B-1)*T. For an independently specified nonnegative tolerance, the immediate unit burst is floor(tau/T)+1. This variant takes B as input and fixes tau to the exact multiple above.
+
+Store A = R*TAT, an integer in scaled time units. One real tick advances scaled time by R and each accepted unit adds P. Precompute K = B*P using checked arithmetic. Each live identity needs only A. A missing identity behaves as TAT = t on its first attempt. The policy and clock are shared configuration.
+"""
+steps = """
+1. Validate the policy and precompute K. Validate the attempt, including 1 <= c <= B. Serialize access for the identity and sample t. Compute S = t*R in checked arithmetic. If absent use S as the local value of A without creating a record.
+
+2. Let base = max(A,S), D = base-S and L = (B-c)*P. D measures outstanding work in scaled time. L is the largest debt that can coexist with the entire new cost. The equivalent unscaled admission test is t >= TAT - (B-c)*T. In particular a unit request passes at t >= TAT - tau.
+
+3. If D > L, set excess = D-L. Compute d = excess div R plus 1 exactly when excess mod R is nonzero. Return (false,d) without changing A. This ceiling avoids the potentially overflowing expression excess + R - 1.
+
+4. Otherwise compute next = base + c*P with checked arithmetic. Commit A = next and return (true,0). Do not calculate this candidate on a rejected path. Release synchronization on every exit.
+
+5. Optional reclamation. Under the same synchronization, reread the current A and a fresh clock sample. Delete only if A <= S. With a tick-based expiry queue, the earliest eligible tick is ceil(A/R). Recheck the current state when an old expiry fires. Recovery of just one unit is insufficient grounds for deletion.
+"""
+correctness = """
+From idle, D = 0. After j unit admissions at the same tick D = j*P. Another unit passes precisely when j <= B-1, so exactly B fit. With costs c the corresponding condition is D + c*P <= B*P. A successful update changes the debt to D + c*P. Each additional elapsed tick reduces debt by R until it reaches zero. A rejection leaves the recovery schedule intact.
+
+Define available tokens as B - D/P at each decision, using exact division. Elapsed time adds R/P tokens per tick up to B, and an admission subtracts c only if enough tokens exist. This gives the continuous-refill token-bucket equivalence and bounds accepted cost over any elapsed interval of length u by B + u*R/P. The long-run rate cannot exceed R/P.
+
+For a rejected request with excess D-L > 0, a delay d works exactly when d*R >= D-L in the absence of further admissions. Ceiling division gives the first such tick. One fewer tick still fails. Per-identity serialization makes this sequential argument apply to every committed concurrent history.
+"""
+pitfalls = [
+  "Using B*T as unit tolerance admits B+1 simultaneous requests. B*T is the largest post-admission debt, not the unit-cost tolerance.",
+  "Rounding T up to an integer on every request reduces the configured rate. Rounding down can admit too much or even produce a zero interval.",
+  "A caller-supplied wall clock can jump or be manipulated. Monotonic timestamps from unrelated processes or machines may use different origins.",
+  "A plain atomic timestamp load followed by an unconditional store loses charges. The test and commit must be one serialized decision.",
+  "A retry hint is specific to the denied cost. Applying it to every request on the identity can delay cheaper work unnecessarily.",
+  "A per-identity timestamp cannot distinguish a replayed request from a new request. Deduplication requires separate request identity state."
+]
+optimizations = [
+  "Cache B*P and compute L = K-c*P. With validated c <= B the cost product fits whenever K does. Reject using the debt test before forming the candidate sum.",
+  "For stable records a compare-and-exchange loop can replace the mutex. Load the current version, sample time, compute, and conditionally commit against that version. Validate the snapshot even on denial. Retry from a fresh sample on conflict. Protect record lifetime and prevent delete-and-recreate races.",
+  "Shard the identity map and its locks to reduce unrelated contention. For remote storage execute lookup, authoritative time sampling, arithmetic, conditional write and expiry as one server-side transaction with suitable integer precision."
+]
+implementation_notes = [
+  "For fixed-width maximum M, provision a time horizon H satisfying H*R+B*P <= M to cover all valid updates through tick H. Check B*P first and compare H with (M-B*P) div R. Use a wider type or coordinate an epoch change before exhausting the horizon.",
+  "Convert a positive retry delay to coarser units by ceiling division. With millisecond ticks a 1001-tick delay becomes 2 whole seconds. Keep subsecond precision internally.",
+  "A restart that discards live timestamps grants new bursts. For continuity retain a compatible authority or migrate remaining debt with a defined elapsed-time policy. Do not directly reinterpret monotonic timestamps from another epoch.",
+  "Changing R, P or B while state is live requires an explicit policy transition. One simple approach is to retain the old policy until the identity has fully recovered."
+]
+example = """
+At 3 units per 1000 ms with B = 2, T = 1000/3 ms and tau = 1000/3 ms. Two requests at t = 0 set A to 1000 and then 2000. A third has D = 2000, L = 1000 and retry = ceil(1000/3) = 334 ms. At t = 333 the debt is 1001, so one tick remains. At t = 334 the debt is 998 and acceptance sets A to 3000. The next unit becomes eligible at t = 667, then t = 1000. The fractional part survives every update.
+"""
+
+[[invariants]]
+id = "bounded-debt"
+statement = "At the decision tick, max(0,A-S) lies in [0,B*P] for a valid live state. Absence has zero debt."
+when = "Before and after each serialized attempt under a fixed policy and nondecreasing clock."
+
+[[invariants]]
+id = "charge"
+statement = "An accepted attempt advances A to max(A,S)+c*P, using S for an absent record. A denied attempt leaves the stored value unchanged."
+when = "At each completed admission decision."
+
+[[invariants]]
+id = "earliest-retry"
+statement = "On temporary denial the positive delay d satisfies (d-1)*R < D-L <= d*R in mathematical integers."
+when = "When reporting a retry delay."
+
+[[invariants]]
+id = "isolation"
+statement = "Each committed result is consistent with one serial history for its identity and has no effect on any other identity."
+when = "At every operation boundary, including concurrent creation and expiry."
+
+[[operations]]
+id = "try-acquire"
+behavior = "Perform the atomic admission decision of steps 1 through 4 for one identity and one positive integer cost. Step 5 is internal storage maintenance."
+invariants = ["bounded-debt", "charge", "earliest-retry", "isolation"]
+
+[complexity]
+symbols = ["m = number of retained identities", "w = bytes per scaled timestamp"]
+model = "Fixed-width checked integer arithmetic, constant-time clock read and a resolved identity record. Analyze map lookup, synchronization, storage and transport separately."
+space = "O(1+m) machine words with m*w timestamp bytes, plus identity keys, map capacity, synchronization and any expiry index. O(1) transient arithmetic state per active invocation."
+reason = "The decision uses a fixed number of products, comparisons and additions, with quotient and remainder on temporary denial. It neither scans history nor iterates over elapsed ticks or cost units."
+
+[[costs]]
+operation = "try-acquire"
+worst = "O(1) arithmetic after exclusive access. Unbounded elapsed wait under unrestricted contention."
+typical = "Expected O(1) local work with a well-distributed hash map and low contention. A balanced map adds O(log(m+1)) comparisons. A colliding hash map can require O(m) probes."
+auxiliary = "O(1) per active call excluding identity storage."
+io = "An in-process decision requires no external I/O. A service can perform the decision in one request and response when one authority owns the record."
+
+[[performance]]
+id = "resident-identities"
+operation = "try-acquire"
+basis = "analytical"
+workload = "One million retained identities, 100 units per second, B = 100, millisecond ticks, uniform identity selection, one local worker. Compare 64-bit timestamps and counters. For the sliding log assume 100 accepted unit events per identity still in the window."
+environment = "64-bit CPU with in-memory state, shared policy, representable scaled times, no contention."
+expectation = "The GCRA timestamp payload occupies 8000000 bytes. Its size stays fixed as the permitted burst changes. Random map access may cost more than the arithmetic."
+bottlenecks = ["Identity lookup locality", "Clock reads", "Integer division on denial"]
+sensitivity = "A 128-bit timestamp doubles the payload. A hot subset can improve locality. Unbounded retention of inactive identities increases total memory."
+comparison = "Two 64-bit fields for a conventional fixed-window ID and count or a lazy token balance and refill time occupy 16000000 bytes. An exact sliding log of 100 eight-byte timestamps per identity occupies 800000000 bytes before queue metadata."
+evidence = "Multiply one million by 8, 16 or 100*8 bytes. These are example field layouts, not mandatory sizes for competing algorithms."
+limitations = "Excludes identifiers, locks, alignment, map overhead, allocator costs and expiration metadata. A packed counter or storage-managed expiry changes the comparison."
+
+[[performance]]
+id = "hot-identity"
+operation = "try-acquire"
+basis = "judgment"
+workload = "32 local workers repeatedly submit unit requests for one identity at an aggregate offered rate well above 1000 per second, B = 20, microsecond ticks."
+environment = "Multicore CPU with a shared record protected by one mutex. No network or durable logging."
+expectation = "After the initial burst, denials dominate. Even a denied request must observe a consistent timestamp. Contention and cache-line transfers can dominate response time."
+bottlenecks = ["Lock handoff", "Clock sampling under the lock", "Cache coherence traffic"]
+sensitivity = "Spreading the same request volume across independent locks reduces serialization. A compare-and-exchange loop may waste work when many attempts observe the same old value."
+comparison = "A continuously refilled token bucket needs equivalent coordination for one identity. A fixed-window counter can allow a second aligned burst near a boundary, changing the admitted workload."
+evidence = "Each request observes the latest per-identity decision. Additional workers cannot increase the configured admission rate."
+limitations = "No timings were measured. Scheduler behavior, clock cost and lock implementation determine actual throughput and latency."
+
+[[checks]]
+id = "event-traces"
+operations = ["try-acquire"]
+kind = "example"
+invariants = ["bounded-debt", "charge", "earliest-retry", "isolation"]
+procedure = "Start each case empty. Read r, p and b as R, P and B. Each event is [tick, identity, cost] in serialization order. Append [allowed, retry_ticks, A_after] for each decision. A_after is the internal scaled timestamp of that identity inspected by the test adapter. When bits is present use checked unsigned arithmetic of that width."
+acceptance = "Every decision, delay and timestamp agrees exactly. Each error preserves the initial empty map."
+cases = ["simultaneous","idle-recovery","sustained-overload","fractional","weighted","no-extra-burst","identity-isolation","fast-rate","too-expensive","invalid-cost","overflow"]
+
+[[cases]]
+id = "simultaneous"
+operation = "try-acquire"
+input = '{"r":1,"p":100,"b":3,"events":[[0,"a",1],[0,"a",1],[0,"a",1],[0,"a",1],[99,"a",1],[100,"a",1],[100,"a",1]]}'
+expected = '[[true,0,100],[true,0,200],[true,0,300],[false,100,300],[false,1,300],[true,0,400],[false,100,400]]'
+note = "Three simultaneous units fit. The first retry is one tick early, the next exactly eligible."
+
+[[cases]]
+id = "idle-recovery"
+operation = "try-acquire"
+input = '{"r":1,"p":100,"b":3,"events":[[20,"a",3],[21,"a",1],[10000,"a",1],[10000,"a",2],[10000,"a",1]]}'
+expected = '[[true,0,320],[false,99,320],[true,0,10100],[true,0,10300],[false,100,10300]]'
+note = "Idle recovery stops at capacity. The first new charge starts at the current time."
+
+[[cases]]
+id = "sustained-overload"
+operation = "try-acquire"
+input = '{"r":1,"p":10,"b":2,"events":[[0,"a",1],[3,"a",1],[6,"a",1],[9,"a",1],[12,"a",1],[15,"a",1],[18,"a",1],[21,"a",1],[24,"a",1],[27,"a",1],[30,"a",1],[33,"a",1]]}'
+expected = '[[true,0,10],[true,0,20],[false,4,20],[false,1,20],[true,0,30],[false,5,30],[false,2,30],[true,0,40],[false,6,40],[false,3,40],[true,0,50],[false,7,50]]'
+note = "Attempts every three ticks compete for one additional unit per ten ticks. Denials never postpone eligibility."
+
+[[cases]]
+id = "fractional"
+operation = "try-acquire"
+input = '{"r":3,"p":1000,"b":2,"events":[[0,"a",1],[0,"a",1],[0,"a",1],[333,"a",1],[334,"a",1],[666,"a",1],[667,"a",1],[999,"a",1],[1000,"a",1]]}'
+expected = '[[true,0,1000],[true,0,2000],[false,334,2000],[false,1,2000],[true,0,3000],[false,1,3000],[true,0,4000],[false,1,4000],[true,0,5000]]'
+note = "Only the reported wait rounds up. The scaled schedule retains the exact fractional interval."
+
+[[cases]]
+id = "weighted"
+operation = "try-acquire"
+input = '{"r":1,"p":10,"b":5,"events":[[0,"a",3],[0,"a",3],[0,"a",2],[10,"a",2],[10,"a",1],[59,"a",5],[60,"a",5]]}'
+expected = '[[true,0,30],[false,10,30],[true,0,50],[false,10,50],[true,0,60],[false,1,60],[true,0,110]]'
+note = "At tick 10 a two-unit request fails but a single unit fits. A full burst requires complete recovery."
+
+[[cases]]
+id = "no-extra-burst"
+operation = "try-acquire"
+input = '{"r":1,"p":5,"b":1,"events":[[7,"a",1],[7,"a",1],[11,"a",1],[12,"a",1],[17,"a",1]]}'
+expected = '[[true,0,12],[false,5,12],[false,1,12],[true,0,17],[true,0,22]]'
+note = "Zero tolerance permits an arrival exactly at the theoretical arrival time."
+
+[[cases]]
+id = "identity-isolation"
+operation = "try-acquire"
+input = '{"r":1,"p":10,"b":2,"events":[[0,"a",2],[0,"b",1],[0,"a",1],[0,"b",1],[5,"b",1],[10,"a",1]]}'
+expected = '[[true,0,20],[true,0,10],[false,10,20],[true,0,20],[false,5,20],[true,0,30]]'
+
+[[cases]]
+id = "fast-rate"
+operation = "try-acquire"
+input = '{"r":5,"p":2,"b":4,"events":[[0,"a",4],[0,"a",1],[1,"a",3],[1,"a",2],[2,"a",3]]}'
+expected = '[[true,0,8],[false,1,8],[false,1,8],[true,0,12],[true,0,18]]'
+note = "At 2.5 units per tick the unused half unit carries forward."
+
+[[cases]]
+id = "too-expensive"
+operation = "try-acquire"
+input = '{"r":1,"p":10,"b":3,"events":[[0,"a",4]]}'
+error = "cost-exceeds-capacity"
+
+[[cases]]
+id = "invalid-cost"
+operation = "try-acquire"
+input = '{"r":1,"p":10,"b":3,"events":[[0,"a",0]]}'
+error = "invalid-input"
+
+[[cases]]
+id = "overflow"
+operation = "try-acquire"
+input = '{"r":1,"p":10,"b":2,"bits":8,"events":[[250,"a",1]]}'
+error = "arithmetic-overflow"
+note = "The candidate timestamp 260 exceeds the maximum 255."
+
+[[checks]]
+id = "bucket-oracle"
+operations = ["try-acquire"]
+kind = "differential"
+invariants = ["bounded-debt", "charge", "earliest-retry"]
+procedure = """
+For each R and P from 1 through 5 and B from 1 through 4 start one identity at tick zero with an independent rational token balance B. Enumerate all four-event sequences whose elements are (elapsed ticks, cost) from {0,1,3} times {1,...,B}. Before each request increase the balance by elapsed*R/P capped at B. If balance >= cost subtract cost and accept. Otherwise preserve the replenished balance and compute the delay as ceil((cost-balance)*P/R). For every denial separately replay the same cost from copies of the denied state at delay-1 and delay.
+"""
+acceptance = "Decisions and delays agree exactly. The earlier retry fails and the later succeeds. At each event the oracle balance equals B-max(0,A-t*R)/P."
+
+[[checks]]
+id = "simultaneous-workers"
+operations = ["try-acquire"]
+kind = "concurrency"
+invariants = ["charge", "isolation"]
+procedure = "Use a shared clock frozen at tick 100, R = 2, P = 10 and B = 7. Release 32 workers from a barrier to issue one unit request each against the same absent identity. Join them, advance to tick 105 and repeat against that live identity. Also repeat both rounds with a second independent identity."
+acceptance = "Per identity exactly seven requests succeed in round one and one in round two. Every denial reports five ticks. Final scaled timestamps are 270 then 280. No worker identity is required to win."
+
+[[checks]]
+id = "stale-expiry"
+operations = ["try-acquire"]
+kind = "property"
+invariants = ["charge", "isolation"]
+procedure = "For R = 1, P = 10, B = 2 accept one unit at tick 0 and one at tick 5. At tick 10 process the old expiry for the first acceptance. Then request cost 2 at ticks 10 and 20."
+acceptance = "The stale expiry preserves A = 20. The first full-cost request is denied for ten ticks and the second succeeds with A = 40."
+
+[[sources]]
+id = "itu-gcra"
+kind = "standard"
+title = "ITU-T Recommendation I.371 (03/2004) — Traffic control and congestion control in B-ISDN"
+authors = ["ITU-T"]
+year = 2004
+locator = "https://www.itu.int/rec/T-REC-I.371-200403-I/en"
+note = "Reference for the virtual scheduling and continuous-state leaky bucket forms of cell conformance. Weighted requests, tick scaling and retry responses are specified here for application rate limiting."
+
+[[sources]]
+id = "redis-cell"
+kind = "software"
+title = "redis-cell — Redis module for rate limiting"
+locator = "https://github.com/brandur/redis-cell"
+note = "Practical example of a request-oriented GCRA interface with quantity and an extra-burst argument. This entry uses total burst capacity."

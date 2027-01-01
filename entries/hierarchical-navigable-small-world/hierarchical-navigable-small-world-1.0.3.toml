@@ -1,0 +1,443 @@
+[spec]
+format = "1.3"
+format_url = "https://algspec.org/formats/1.3/"
+id = "hierarchical-navigable-small-world"
+version = "1.0.3"
+canonical_url = "https://algspec.org/specs/hierarchical-navigable-small-world-1.0.3.toml"
+title = "HNSW — Hierarchical Navigable Small World graphs"
+summary = "Find similar vectors by navigating sparse upper layers and exploring a wider neighborhood at the base. Independently tune graph connectivity, construction effort and query breadth to balance memory, insertion cost, recall and latency."
+status = "published"
+independent_ai_review = ""
+human_review = ""
+language = "en"
+updated = "2027-01-01"
+change = "Updated specification authors to follow Algorithm Specification 1.3 credit guidance. No changes to algorithm behavior."
+authors = ["OpenAI GPT Astra 6.3 (medium)", "Carlos Reyes"]
+license = "CC0-1.0"
+origin = "Based on Malkov and Yashunin, algorithms 1–4, arXiv:1603.09320v4. This serial profile fixes the level sampler, distance arithmetic, tie order, pruning, refill and entry policies for reproducibility. It does not imply binary or graph compatibility with other HNSW implementations."
+
+[classification]
+kind = "data-structure"
+domains = ["information-retrieval", "vector-databases", "machine-learning"]
+tasks = ["approximate-nearest-neighbor-search", "similarity-search", "vector-indexing"]
+techniques = ["proximity-graph", "greedy-search", "best-first-search", "randomized-hierarchy"]
+inputs = ["dense-vector", "vector-stream"]
+access = ["in-memory", "random-access"]
+execution = ["serial"]
+properties = ["randomized", "approximate", "online", "mutable", "incremental"]
+aliases = ["HNSW", "Hierarchical Navigable Small World", "HNSW graph"]
+tags = ["ann", "knn", "embeddings", "semantic-search", "retrieval-augmented-generation"]
+resources = ["memory", "latency", "cpu", "bandwidth"]
+maturity = "established"
+
+[discovery]
+problems = ["Find nearest neighbors of a vector without comparing it to every stored vector", "Search embeddings for semantically similar documents or products", "Add items to a vector index incrementally while keeping query latency low"]
+search_terms = ["approximate nearest neighbor graph", "vector similarity index", "hnsw search", "embedding nearest neighbor retrieval", "knn graph index"]
+common_applications = ["Semantic search and retrieval-augmented generation", "Recommendation and related-item lookup", "Image and audio similarity search", "Vector databases"]
+
+[capabilities]
+supports_insertion = true
+supports_deletion = false
+supports_incremental_construction = false
+supports_error_target = false
+supports_failure_probability_target = false
+returns_error_bound = false
+supports_seeded_replay = true
+supports_top_k = true
+supports_tie_breaking = false
+supports_memory_budget = false
+supports_batch_queries = false
+supports_repeated_queries = true
+supports_bulk_build = false
+supports_batch_updates = false
+supports_concurrent_reads = false
+supports_query_filter = false
+supports_radius_queries = false
+supports_custom_distance = false
+supports_self_exclusion = false
+
+[assessment]
+applications = ["Retrieve candidate passages for a language model when searching every embedding would exceed the latency budget.", "Add newly indexed documents incrementally while serving repeated similarity queries.", "Find related images or products when the vectors and graph fit in memory."]
+avoid = ["Use exhaustive search for guaranteed nearest neighbors, small collections or low query volume that cannot amortize a build.", "Evaluate compressed or disk-oriented alternatives when vectors and graph exceed RAM.", "Frequent hard deletions require maintenance beyond this insert-only profile."]
+strengths = ["A fixed graph supports different query budgets without rebuilding.", "Upper layers supply long-range routes. Diverse local links help navigation between clusters."]
+drawbacks = ["Graph links and traversal scratch consume memory beyond vector storage.", "Graph quality depends on insertion order, sampled heights and construction effort.", "Random reads may be slower than a batched contiguous scan."]
+implementation = "hard"
+difficulty_reason = "Insertion updates nested graph layers and prunes existing adjacency lists. Reproducibility depends on consistent tie handling, heap ordering and level sampling."
+failure_modes = ["A reversed heap test can terminate search at the first poor candidate.", "Weak connectivity leaves relevant vectors unreachable even at high search breadth.", "Physical removal of routing vertices can isolate surviving records."]
+supersession = "unknown"
+selection_advice = "Choose M under a memory budget. Raise efConstruction until recall at a fixed query budget stabilizes across builds. Sweep efSearch on held-out queries and choose the least expensive setting meeting both recall and tail-latency targets. The profile has no working-memory ceiling parameter; M and query breadth must be sized externally."
+maintenance = "moderate"
+
+[[relations]]
+kind = "alternative"
+target = "Exhaustive k-nearest-neighbor search"
+reason = "A contiguous scan evaluates every vector and gives exact ground truth under the same distance and tie rules. It avoids graph construction and can exploit batched matrix operations."
+
+[[relations]]
+kind = "variant-of"
+target = "Navigable Small World graph"
+reason = "HNSW adds a probabilistic hierarchy of sparse upper layers to a navigable small-world graph. Greedy descent enters the base layer from the nearest upper-layer candidate."
+
+[[relations]]
+kind = "alternative"
+target = "Inverted file index (IVF)"
+reason = "IVF partitions vectors by coarse centroids and probes only nearby lists. It can use less graph memory but may miss neighbors across partition boundaries."
+
+[contract]
+inputs = "Start with an empty index of dimension d and one distance function. Insert pairs of unique nonnegative signed-64-bit IDs and dense vectors of d finite binary32 components. Query with a vector of the same type, positive k and efSearch >= k. All operations are serial."
+outputs = "Insert acknowledges success. Query returns up to k distinct IDs ranked by increasing (distance to query, numeric ID). IDs break all exact ties. No query ID is excluded. The empty index returns an empty list for a valid query."
+preconditions = ["Keep the distance, dimension, M and construction configuration fixed for an index. Use embeddings from a compatible coordinate space.", "Treat the insertion sequence as ordered. Each query observes all preceding successful insertions."]
+postconditions = ["The index owns a stable copy of every accepted vector. Input buffers remain unchanged.", "Every inserted ID occurs on exactly the layers from zero through its sampled height. The entry belongs to the highest occupied layer.", "Query leaves vectors, graph, entry and generator state unchanged. Every returned ID is indexed."]
+errors = ["Reject invalid dimensions, parameter bounds or efConstruction < M with invalid-config. Reject nonpositive k or efSearch < k with invalid-breadth.", "Reject IDs outside the domain with invalid-id and existing IDs with duplicate-id. Reject wrong vector length or nonfinite components with invalid-vector. Reject zero vectors for cosine with zero-norm.", "Validate configuration or breadth, then ID if applicable, then vector. On allocation or representational failure report resource-unavailable. Failed operations publish no changes and consume no generator state."]
+edge_cases = ["Distinct IDs with identical vectors are legal. Ties among discovered candidates favor the smaller ID.", "When k exceeds the population, return at most the population. Disconnected or directed links can yield fewer than min(k,n) results.", "A query equal to an indexed vector may return that ID. A single indexed vector is the only possible result for a valid query."]
+freedom = ["Choose adjacency storage, visited-set representation, allocation strategy and heap implementation. Preserve all ranking decisions and the sampled level sequence. The profile has no delete or update operation."]
+randomness = """
+Use one SplitMix64 word per successful insertion, including the first.
+The intended model is independent uniform words. The specified generator
+provides deterministic replay. With a uniform word, Pr(height >= l) =
+floor(2^64 / M^l) / 2^64 for 0 <= l <= 32, and zero above 32.
+Expected layer membership falls roughly by a factor of M per level.
+Once built, the graph is searched without further randomness.
+"""
+accuracy = """
+Approximation concerns which IDs are found. Visited candidates use the
+specified distance. There is no universal recall or distance-ratio guarantee.
+For n > 0 set r=min(k,n). Let T be the first r IDs from an independent
+exhaustive ranking. Recall@k = |returned IDs intersect T| / r. Missing
+results count against recall. Average over queries, excluding empty indexes.
+Use the same ID tie rule in the oracle.
+"""
+
+[[parameters]]
+id = "dimension"
+type = "integer"
+min = 1
+max = 2147483647
+meaning = "d, the number of binary32 coordinates per vector."
+
+[[parameters]]
+id = "distance"
+type = "choice"
+choices = ["squared-l2", "cosine"]
+default = "squared-l2"
+meaning = "Smaller scores rank first. Select the geometry expected by the embedding model."
+guidance = "Squared Euclidean distance preserves Euclidean ordering. Cosine ignores positive scaling in real arithmetic and requires nonzero vectors."
+
+[[parameters]]
+id = "m"
+type = "integer"
+min = 2
+max = 2147483647
+default = 16
+meaning = "M, the number of outgoing neighbors selected for a new node per shared layer. Existing lists can grow to 2M at layer zero and M above it. M also controls promotion."
+guidance = "Larger values allow more routes and raise per-expansion traffic. Compare 8, 16 and 32 using a fresh build for each."
+
+[[parameters]]
+id = "ef-construction"
+type = "integer"
+min = 2
+default = 200
+meaning = "efConstruction, the retained search width during linking. Must be at least M."
+guidance = "A broader pool can improve neighbor selection. It costs build time and temporary memory. It does not raise degree caps."
+
+[[parameters]]
+id = "seed"
+type = "integer"
+min = 0
+default = 42
+meaning = "Initial nonnegative SplitMix64 state. Replay also requires the same insertion order, inputs, arithmetic and parameter values."
+
+[[parameters]]
+id = "k"
+type = "integer"
+min = 1
+meaning = "Requested maximum number of returned IDs."
+
+[[parameters]]
+id = "ef-search"
+type = "integer"
+min = 1
+default = 64
+meaning = "efSearch, the query result-pool width at layer zero. Must be at least k even when the default is used."
+guidance = "Try k, 2k, 4k and larger widths. This bounds the retained pool, not the total candidates visited, queued or scored."
+
+[method]
+state = """
+Initially entry is absent, top = -1 and generator state s = seed. Store
+vector V[u], height H[u] and outgoing adjacency sets A[u,l] for 0 <= l <= H[u].
+The layer cap B(l) is 2M for l=0 and M otherwise. Use sufficiently wide
+integer arithmetic for sizes and capacities.
+
+For squared-l2, D(x,y) = sum_i (x_i-y_i)^2.
+For cosine, D(x,y) = 1 - dot(x,y)/(sqrt(dot(x,x))*sqrt(dot(y,y))).
+Widen coordinates to binary64 before arithmetic. Accumulate from positive
+zero in increasing coordinate order. Round each operation, including square
+roots, to nearest binary64 with ties to even. No fused operations, reassociation
+or clamping. Treat signed zeros as equal. Use rank(q,u) = (D(q,V[u]),u)
+lexicographically everywhere a candidate is ordered.
+"""
+steps = """
+HEIGHT()
+    All word operations below wrap modulo 2^64. Use logical right shifts.
+    s = s + 0x9e3779b97f4a7c15
+    x = (s XOR (s >> 30)) * 0xbf58476d1ce4e5b9
+    x = (x XOR (x >> 27)) * 0x94d049bb133111eb
+    x = x XOR (x >> 31)
+    h = 0
+    T = 2^64                   # mathematical integer, wider than a word
+    while h < 32 and x < floor(T/M):
+        T = floor(T/M)
+        h = h + 1
+    return h
+
+SEARCH(q,S,l,b)                 # nonempty distinct seeds, |S| <= b
+    seen = set(S)
+    F = min-heap of S by rank(q,u)       # frontier
+    W = max-heap of S by rank(q,u)       # retained best b
+    while F is nonempty:
+        u = pop minimum from F
+        if |W| == b and rank(q,u) > rank(q,maximum(W)): break
+        for v in A[u,l] in increasing ID order:
+            if v in seen: continue
+            add v to seen
+            if |W| < b or rank(q,v) < rank(q,maximum(W)):
+                push v into F and W
+                if |W| > b: pop maximum from W
+    return W sorted by increasing rank(q,u)
+
+SELECT(u,C,b)
+    R = empty list, P = empty list
+    for v in distinct C excluding u, ordered by rank(V[u],v):
+        if D(V[v],V[w]) > D(V[u],V[v]) for every w in R:
+            append v to R
+        else:
+            append v to P
+        if |R| == b: break
+    append the first min(b-|R|,|P|) entries of P to R
+    return R
+
+INSERT(u,x)
+    Validate. Stage a copy V[u]=x, h=HEIGHT(), H[u]=h and empty A[u,0..h].
+    if entry exists:
+        S = [entry]
+        for l from top down through h+1:
+            S = SEARCH(x,S,l,1)
+        for l from min(h,top) down through 0:
+            W = SEARCH(x,S,l,efConstruction)
+            for v in SELECT(u,W,M) in returned order:
+                add v to A[u,l] and u to A[v,l]
+                if |A[v,l]| > B(l):
+                    A[v,l] = set(SELECT(v,A[v,l],B(l)))
+            S = W
+    if h > top: entry = u, top = h
+    Commit all changes together. Retain the existing entry on equal height.
+
+QUERY(q,k,efSearch)
+    Validate. If empty return [].
+    S = [entry]
+    for l from top down through 1:
+        S = SEARCH(q,S,l,1)
+    W = SEARCH(q,S,0,efSearch)
+    return the first min(k,|W|) IDs from W
+
+Descending loops with a start below their lower bound are empty. Each layer
+gets a fresh visited set. With breadth one, SEARCH follows the best improving
+neighbor until no better rank is available. During construction pass the
+entire retained pool to the next lower layer. SELECT uses no candidate
+extension and refills from rejected candidates in original rank order.
+"""
+correctness = """
+A node on layer l also belongs to every lower layer, so each descent has
+valid seeds. A taller insertion creates empty new upper lists and becomes
+the entry. At each shared layer the new list has at most M entries and
+each overflowing old list is immediately reduced to its cap. Both arcs
+are initially added. Independent pruning of an old list may remove its
+reverse arc without changing the other endpoint. Traversal follows only
+stored outgoing arcs.
+
+Each vertex enters seen at most once per search. W retains the b best
+ranks encountered so far, or all of them if fewer. An evicted frontier
+item can remain queued. Once the best queued item is worse than a full
+pool's worst, this heuristic stops. An unvisited neighbor beyond that
+point could be closer, which explains the approximation. Finite layers,
+finite adjacency sets and one enqueue per vertex ensure termination.
+"""
+pitfalls = ["Do not stop on equality with the worst retained rank. At breadth one that would prevent expansion of the entry.", "Do not impose a hard efSearch limit on the frontier or visited set.", "Do not silently erase a reciprocal arc when pruning one list. That changes the graph and may disconnect a node.", "Keep external IDs stable across reloads. Save the generator state to continue insertion reproducibly."]
+optimizations = ["Cache query distances for each search and reuse a stored cosine norm computed in the specified order.", "A dense generation-stamped visited array can replace per-layer clearing. Reset stamps on counter wrap and account for scratch per simultaneous query.", "Pack internal neighbor ordinals into 32 bits when the population permits. Resolve external IDs for ties."]
+implementation_notes = [
+  "For a deletion extension, a tombstone can hide a result while retaining the vertex for navigation. Keep traversal candidates separate from live results and measure recall as tombstones accumulate. Overfetching cannot guarantee k live results.",
+  "Physical removal requires tracking incoming as well as outgoing arcs, repairing affected lists and replacing a removed entry at the highest surviving layer. Rebuilding from live vectors is simpler and reclaims storage. Keep mutable payload IDs separate from graph ordinals.",
+  "To quantify order sensitivity, hold heights fixed by ID in a diagnostic build and permute insertion order. Separately replay the production sampler in each order to measure the combined effect."
+]
+example = "For one-dimensional squared distance, center 0 and candidates 1, 2, -3 with limit 2, accept 1. Defer 2 because its squared distance to 1 is 1, less than 4 to the center. Accept -3 because 16 > 9. The two selected links point in opposite directions."
+
+[[invariants]]
+id = "hierarchy"
+statement = "Layer l contains precisely IDs with H[u] >= l. The entry is absent exactly when empty and otherwise has maximum height."
+when = "After every committed insertion and throughout a query."
+
+[[invariants]]
+id = "links"
+statement = "Each outgoing list contains distinct other vertices present at that layer and respects B(l). Reciprocal membership is optional after pruning."
+when = "After each completed link-and-prune step."
+
+[[invariants]]
+id = "pool"
+statement = "W contains exactly the best min(b,|seen|) ranks among seen vertices. Each frontier item has been seen and was enqueued once."
+when = "At each SEARCH loop head."
+
+[[operations]]
+id = "insert"
+behavior = "Sample one height, descend, select diverse links, attempt reciprocal insertion, prune overflow and publish the new vertex."
+invariants = ["hierarchy", "links", "pool"]
+
+[[operations]]
+id = "query"
+behavior = "Descend greedily and run a bounded retained-pool search at layer zero. Return the nearest discovered IDs in rank order."
+invariants = ["hierarchy", "links", "pool"]
+
+[complexity]
+symbols = ["n = indexed vectors before the operation", "d = dimension", "M = connectivity setting", "L = occupied layers, at most 33", "E = efConstruction", "V = sum of vertices scored over searched layers", "A = total outgoing arcs examined in those searches", "C = min(n,E)"]
+model = "Constant-time ordinal access and visited marking, cached scores, binary heaps and comparison sorting. One vector distance costs O(d). Neighbor iteration uses sorted adjacency. Use staged edits to touched lists, not a full graph copy."
+space = "Expected resident storage O(nd+nM) for n positive since expected layers per node are at most M/(M-1). Worst case O(nd+nML). Allow O(n) traversal scratch, O(d) vector staging and O(LM^2) temporary list copies during insertion. Excludes caller buffers."
+reason = "Each search scores a vertex once per layer, with O(A) arc tests and O(V log(n+2)) heap and result ordering work. V <= nL and A <= 2MV. SELECT compares each candidate to at most M selected neighbors on insertion. Up to M old lists per layer can each require O(M^2) distance tests."
+
+[[costs]]
+operation = "insert"
+worst = "O(d + (L+1)(n(d+M+log(n+2)) + d(CM+M^3)))"
+typical = "Search costs O(A+V(d+log(n+2))) plus vector copying and neighbor selection. Few overflows reduce pruning work. Increasing E raises both search and diversity comparisons."
+auxiliary = "O(n+d+(L+1)M^2) words with dense marks and staged affected lists."
+
+[[costs]]
+operation = "query"
+worst = "O(d + L n (d+M+log(n+2)))"
+typical = "O(d+A+V(d+log(n+2))) with reused visited storage. Favorable graphs visit a small fraction of n. Hierarchy depth alone does not establish logarithmic query time."
+auxiliary = "O(n) traversal words in the worst case even for small efSearch, plus returned IDs."
+
+[[performance]]
+id = "build-memory"
+operation = "insert"
+basis = "analytical"
+workload = "Build one million 768-dimensional binary32 vectors with M=16 and efConstruction=200. Reserve 32 links at the base and 16 on every occupied upper layer."
+environment = "One CPU thread, contiguous vectors in RAM, four-byte internal neighbor ordinals and fixed-capacity link slots."
+expectation = "Budget about 3.20 billion bytes for vector and link payloads alone. Link maintenance adds scattered writes and repeated distance computations during ingestion."
+bottlenecks = ["Memory bandwidth for candidate vectors.", "Diversity comparisons and pruning of popular vertices."]
+sensitivity = "Raising efConstruction increases temporary work without changing slot capacity. Larger M increases base capacity directly. Graph overhead becomes more visible with short or compressed vectors."
+comparison = "A flat exact index uses 3.072 billion vector bytes with the same encoding and needs no neighbor slots or graph search on append."
+evidence = "Each vector uses 768*4=3072 bytes. Expected upper memberships per node are approximately 1/15. Link reservation is about 4*(32+16/15)=132.27 bytes per vector."
+limitations = "Excludes IDs, alignment, list counts, allocator overhead, norms, staging, traversal scratch and any replicas. This is a capacity estimate."
+
+[[performance]]
+id = "interactive"
+operation = "query"
+basis = "analytical"
+workload = "Single queries against one million 768-dimensional binary32 embeddings, M=16, k=10, efSearch=64. Consider a query that scores 2000 vectors across layers."
+environment = "Single CPU thread with an in-memory index larger than cache. Count vector payload reads before cache reuse."
+expectation = "Scoring 2000 vectors touches about 6.14 MB of vector payload. Random memory latency, heap work and graph traversal can dominate despite the reduced volume."
+bottlenecks = ["Nonsequential vector reads.", "Distance arithmetic and frontier management."]
+sensitivity = "Broader search usually explores more routes and improves recall at higher latency. Cluster overlap, insertion order and poor links can cause expensive searches or a recall plateau."
+comparison = "An exhaustive scan processes 3.072 GB of vectors per unbatched query. Contiguous access, SIMD and batching can make it competitive on smaller or accelerator-resident collections."
+evidence = "2000*768*4 = 6144000 bytes versus 1000000*768*4 = 3072000000. The assumed count is illustrative and does not follow from efSearch."
+limitations = "No elapsed-time claim. Payload ratio is not a speedup estimate. Excludes link reads and cache effects."
+
+[[checks]]
+id = "fixtures"
+kind = "example"
+operations = ["insert", "query"]
+cases = ["empty", "topology", "ties", "cosine", "zero", "duplicate", "breadth"]
+procedure = "Start each case with M=2, efConstruction=4, seed=42 and squared-l2 unless metric is given. Insert rows [ID,vector] in order. If q is given run QUERY(q,k,ef). Compare listed output fields only. Heights follow insertion order. Lists use ascending ID order. For error cases require unchanged state at the failing operation."
+acceptance = "All expected IDs, heights, entry and named outgoing lists match exactly, or the indicated error is returned."
+
+[[checks]]
+id = "seeded-recall"
+kind = "statistical"
+operations = ["insert", "query"]
+invariants = ["hierarchy", "links", "pool"]
+seed = 101
+procedure = """
+Generate 612 rows of 16 components in row-major order. Use the high
+eight bits of each successive SplitMix64 word from state 101 as an unsigned
+integer coordinate. Use the first 512 rows as vectors with IDs 0..511.
+Use the remaining 100 rows as queries. Build in ascending ID order with
+squared-l2, M=6, efConstruction=32 and separate height seeds 1, 2 and 3.
+For each build, inspect layer counts and outgoing lists. For every query
+independently compute all 512 sums of squared integer differences without
+calling the index distance function. Fully sort by (integer sum,ID) and
+retain ten. For each efSearch in [10,64] sum intersection sizes over all
+100 queries, k=10. Repeat with identical seeds.
+"""
+acceptance = """
+All levels and links satisfy the invariants. Layer populations from base
+upward are [512,93,11,3,1,1], [512,74,11,1,1] and [512,90,12,2,1].
+Hit totals out of 1000 at widths [10,64] are [818,998], [810,998] and
+[820,998] respectively, identical on replay. These regression values
+describe this synthetic input only. They are not general recall thresholds.
+"""
+
+[[checks]]
+id = "operating-point"
+kind = "benchmark"
+operations = ["insert", "query"]
+procedure = """
+Freeze a representative embedding snapshot and at least 1000 held-out
+queries. Compute independent exhaustive top-k lists once using the same
+arithmetic and ties. For each M in [8,16,32] and efConstruction in [64,200],
+build with seeds 1,2,3 in original and reversed order. For k=10 sweep
+efSearch over 10,20,40,80,160. Warm up once, time five passes using the
+same query order, and time an exhaustive baseline at equal batch size and
+thread count. Record machine, compiler, corpus, build time, peak and resident
+bytes, distance evaluations, recall@10 and median, p95 and p99 latency.
+"""
+acceptance = "Require valid IDs, unique results, correct rank order and recall in [0,1]. Report the per-build spread and latency at matched recall. Accept a deployment setting only if it meets the application's predeclared time, memory and recall budgets."
+
+[[cases]]
+id = "empty"
+operation = "query"
+input = '{"d":1,"rows":[],"q":[0],"k":1,"ef":1}'
+expected = '{"ids":[]}'
+
+[[cases]]
+id = "topology"
+operation = "insert"
+input = '{"d":1,"rows":[[0,[0]],[1,[1]],[2,[2]],[3,[4]],[4,[8]],[5,[-1]],[6,[3]]],"q":[3],"k":4,"ef":6}'
+expected = '{"heights":[0,2,1,1,4,0,2],"entry":4,"lists":[[1,0,[0,2,3,5]],[2,0,[0,1,3,6]],[4,0,[2,3]],[4,2,[1,6]]],"ids":[6,2,3,1]}'
+note = "Each list is [owner,layer,outgoing IDs]. At layer zero, 4 retains 2 but 2 has pruned 4."
+
+[[cases]]
+id = "ties"
+operation = "query"
+input = '{"d":1,"rows":[[8,[1]],[2,[1]],[5,[-1]]],"q":[0],"k":5,"ef":5}'
+expected = '{"ids":[2,5,8]}'
+
+[[cases]]
+id = "cosine"
+operation = "query"
+input = '{"d":2,"metric":"cosine","rows":[[3,[9,0]],[1,[0,1]],[2,[-1,0]]],"q":[1,0],"k":3,"ef":3}'
+expected = '{"ids":[3,1,2]}'
+
+[[cases]]
+id = "zero"
+operation = "insert"
+input = '{"d":2,"metric":"cosine","rows":[[7,[0,0]]]}'
+error = "zero-norm"
+
+[[cases]]
+id = "duplicate"
+operation = "insert"
+input = '{"d":1,"rows":[[4,[1]],[4,[2]]]}'
+error = "duplicate-id"
+
+[[cases]]
+id = "breadth"
+operation = "query"
+input = '{"d":1,"rows":[[0,[1]]],"q":[0],"k":2,"ef":1}'
+error = "invalid-breadth"
+
+[[sources]]
+id = "malkov"
+kind = "paper"
+title = "Efficient and robust approximate nearest neighbor search using Hierarchical Navigable Small World graphs"
+authors = ["Yu. A. Malkov", "D. A. Yashunin"]
+year = 2018
+locator = "https://arxiv.org/abs/1603.09320v4"
+note = "Algorithms 1–4 describe graph construction, layer search, query and heuristic selection. The finite sampler and deterministic conformance cases are specific to this profile."
