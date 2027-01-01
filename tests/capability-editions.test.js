@@ -6,7 +6,7 @@ import test from "node:test";
 
 const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
 const editions = readdirSync(new URL("../capabilities/", import.meta.url), { withFileTypes: true })
-  .filter((entry) => entry.isDirectory())
+  .filter((entry) => entry.isDirectory() && entry.name !== "latest")
   .map((entry) => entry.name);
 const reference = "AlgSpec-Capabilities-1.0.0.md";
 

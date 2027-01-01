@@ -26,6 +26,10 @@ A release is a specific immutable TOML file. An editorial recommendation is a se
 | `tests/` | Node test runner tests pinning validation, catalog, route and inventory behaviour. |
 | `.github/` | Validation workflow, website notification after trusted merges and issue forms. |
 
+## Selecting the latest stable editions
+
+The [format standard](formats/latest/Algorithm-Specification.md), [capability reference](capabilities/latest/AlgSpec-Capabilities.md) and [registry](capabilities/latest/capabilities.json) are relative symlinks. To promote a stable edition, point its links directly at the versioned files. Change both capability links together. The website reads these selections when building redirects. Use exact versions for reproducible builds, format baselines and published TOML.
+
 ## Releasing a capability edition
 
 Edit `taxonomy/capabilities.json` and bump its version using the [registry versioning rules](capabilities/1.0.0/AlgSpec-Capabilities-1.0.0.md#maintaining-the-registry). Copy the resulting file into a new `capabilities/<version>/` directory alongside `AlgSpec-Capabilities-<version>.md`. Keep the numbered topic headings and key tables in the reference so the website can group the definitions. Run `pnpm test` to check the copy and definitions. Preserve earlier editions and the baseline links in existing format standards. Compatible additions require no changes to published TOML.
@@ -85,6 +89,8 @@ The website publishes these routes under `https://algspec.org`:
 | `/specs/<id>/<version>/` | Exact release page with current notices, stable anchors, discovery/capabilities metadata and download links. |
 | `/specs/<id>-<version>.toml` | HTTP 200 original bytes; `Content-Type: application/toml`, attachment filename and immutable caching. |
 | `/specs/<id>.toml` | HTTP 302 to the recommended versioned file, or HTTP 404 with `no-store` when no recommendation exists. |
+| `/formats/latest/`, `/formats/latest/Algorithm-Specification.md` | HTTP 302 to the selected format page and its `standard.md`. |
+| `/capabilities/latest/`, `/capabilities/latest/AlgSpec-Capabilities.md`, `/capabilities/latest/capabilities.json` | HTTP 302 to the selected capability page, reference and registry. All latest redirects use `Cache-Control: no-store`. |
 | `/formats/1.3/` | Field and relationship reference for current format 1.3 (1.2, 1.1 and 1.0 remain). |
 | `/capabilities/` | Current capability directory and links to released editions. |
 | `/capabilities/<version>/` | Edition reference with `capabilities.json` and `AlgSpec-Capabilities-<version>.md` downloads. Format 1.2 and 1.3 download URLs continue to serve edition 1.0.0. |
