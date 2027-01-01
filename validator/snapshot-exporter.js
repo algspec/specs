@@ -100,6 +100,19 @@ function buildReleaseNode(release, decisions, taxonomy) {
   const document = toJson(release.raw, "", integerPointers);
   const effectiveStatus = CatalogValidator.effectiveStatus(release, decisions);
   const notices = CatalogValidator.noticesFor(release, decisions);
+  const validation =
+    release.identity.format === "1.3"
+      ? {
+          independent_ai_review:
+            typeof release.raw?.spec?.independent_ai_review === "string"
+              ? release.raw.spec.independent_ai_review
+              : "",
+          human_review:
+            typeof release.raw?.spec?.human_review === "string"
+              ? release.raw.spec.human_review
+              : "",
+        }
+      : {};
   return {
     id: release.identity.id,
     version: release.identity.version,
@@ -107,6 +120,7 @@ function buildReleaseNode(release, decisions, taxonomy) {
     title: release.identity.title,
     status: release.identity.status,
     effectiveStatus,
+    ...validation,
     updated: release.identity.updated,
     license: release.identity.license,
     canonicalUrl:
@@ -199,8 +213,8 @@ function build(releases, decisions, specsCommit, options = {}) {
     websiteCommit,
     validatorVersion: "1.1.0",
     format: {
-      edition: "1.2",
-      url: "https://algspec.org/formats/1.2/",
+      edition: "1.3",
+      url: "https://algspec.org/formats/1.3/",
     },
     capabilityRegistryVersion: taxonomy?.capabilitiesVersion ?? null,
     termsVersion: taxonomy?.termsVersion ?? null,

@@ -870,7 +870,10 @@ export function buildDiscoveryReports(releases, decisions, taxonomy, model) {
     .map((task) => task.id)
     .sort(compareOrdinal);
   const historicalReleases = [...releases.values()]
-    .filter((release) => release.identity.format !== "1.2")
+    .filter(
+      (release) =>
+        release.identity.format !== "1.2" && release.identity.format !== "1.3",
+    )
     .map((release) => ({
       id: release.identity.id,
       version: release.identity.version,

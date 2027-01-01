@@ -1,0 +1,291 @@
+[spec]
+format = "1.3"
+format_url = "https://algspec.org/formats/1.3/"
+id = "sliding-argmax-deque"
+version = "1.0.3"
+canonical_url = "https://algspec.org/specs/sliding-argmax-deque-1.0.3.toml"
+title = "Earliest sliding maximum with a monotonic deque"
+summary = "Report the earliest index of a maximum in each complete fixed-width window."
+status = "published"
+independent_ai_review = ""
+human_review = ""
+language = "en"
+updated = "2026-12-31"
+change = "Migrated to Algorithm Specification 1.3. Updated publication status and added independent AI and human review date fields. No changes to algorithm behavior."
+authors = ["AlgSpec example editors"]
+license = "CC0-1.0"
+origin = "Derived from the observation that a later, strictly larger sample outlasts every earlier sample it dominates."
+
+[classification]
+kind = "algorithm"
+domains = ["signal-processing", "analytics"]
+tasks = ["range-query", "selection", "sliding-window-maximum", "argmax"]
+techniques = ["monotonic-queue"]
+inputs = ["sequence", "integer"]
+access = ["streaming", "sequential"]
+execution = ["serial"]
+properties = ["deterministic", "exact", "online"]
+aliases = ["Sliding window argmax", "Rolling maximum index"]
+tags = ["rolling-window", "time-series"]
+
+[discovery]
+problems = ["Find the earliest index of the maximum value in every fixed-width window", "Process a stream of readings and report when the current window peak occurred", "Track rolling maxima in signal or time-series data in one pass"]
+search_terms = ["sliding window maximum index", "rolling peak location", "deque maximum algorithm", "streaming window argmax", "moving maximum position"]
+common_applications = ["Sensor stream peak tracking", "Time-series rolling peak detection", "Signal processing window maxima", "Monitoring dashboards over fixed windows"]
+
+[capabilities]
+supports_sliding_window = true
+supports_time_windows = false
+supports_arbitrary_ranges = false
+returns_position = true
+supports_custom_order = false
+supports_select_by_rank = false
+supports_range_count = false
+supports_top_k = false
+supports_tie_breaking = false
+supports_single_pass = true
+requires_known_length = false
+supports_chunked_input = true
+supports_early_output = true
+preserves_input = true
+constant_auxiliary_space = false
+requires_random_access = false
+supports_output_streaming = true
+supports_batch_queries = false
+supports_repeated_queries = false
+supports_point_updates = false
+supports_range_scan = false
+
+[assessment]
+applications = ["Identify when the current peak first occurred in the last k sensor readings.", "Track the age of a rolling high in a sequence with repeated values."]
+avoid = ["Scan directly for a single window. For arbitrary intervals over a fixed array, consider a range maximum index.", "If one update cannot tolerate k removals, evaluate a balanced tree ordered by value and tie priority."]
+strengths = ["Produces results in one pass without rereading samples.", "Preserves the first occurrence of a peak until it expires."]
+drawbacks = ["A plateau can retain k candidates. A following higher sample can remove them all in one update."]
+implementation = "moderate"
+difficulty_reason = "The expiration boundary and the strict back comparison jointly determine which occurrence wins."
+failure_modes = ["Popping equal values selects the latest tie.", "Expiring one step late can report an index outside the window.", "Emitting a ring slot instead of the original index breaks results after wraparound."]
+supersession = "unknown"
+
+[[relations]]
+kind = "alternative"
+target = "Direct scan of each window"
+reason = "A scan needs no candidate deque but revisits overlapping samples. The deque keeps only candidates that can still win."
+conditions = "Consider a scan for a single window or very small widths."
+
+[[relations]]
+kind = "alternative"
+target = "Sparse table range maximum query"
+reason = "A sparse table answers arbitrary fixed-array interval maxima after preprocessing. The deque handles streaming fixed-width windows in one pass with O(k) live storage."
+
+[contract]
+inputs = "A finite sequence x of n signed integers in arrival order and a fixed integer width k. Absolute indices start at zero. The length need not be known in advance."
+outputs = """
+For each start s from 0 through n-k inclusive, emit the smallest index j
+in [s,s+k) such that x[j] is maximal in that interval. Emit as soon as
+the last sample of that window arrives, before reading the next sample.
+"""
+preconditions = ["The implementation can represent the supplied values, width and all input positions exactly."]
+postconditions = ["For valid k emit exactly max(0,n-k+1) absolute indices in window order. They are nondecreasing.", "Read each input value once and leave it unchanged."]
+errors = ["For k <= 0 return invalid-width before reading any sample or emitting any result."]
+edge_cases = ["For valid k, empty input or k > n yields no output. Never emit a partial window.", "For k = 1 emit every index. For k = n > 0 emit just the first global maximum index.", "If all values are equal each window returns its start."]
+freedom = ["Choose the deque representation, output interface and local error encoding while preserving the timing and order of results."]
+
+[[parameters]]
+id = "k"
+type = "integer"
+meaning = "Number of consecutive samples per window. Advance by one sample per output."
+min = 1
+
+[method]
+state = "An initially empty double-ended queue Q of pairs (absolute index, value). Its front holds the oldest surviving candidate."
+steps = """
+If k <= 0, return invalid-width.
+For each arriving value v with zero-based position i:
+    If i >= k:
+        While Q is nonempty and Q.front.index <= i-k:
+            Pop the front of Q.
+    While Q is nonempty and Q.back.value < v:
+        Pop the back of Q.
+    Append (i,v) at the back of Q.
+    If i >= k-1:
+        Emit Q.front.index.
+Stop at end of input without flushing Q.
+"""
+correctness = """
+After sample i, the active interval is [max(0,i-k+1),i]. Increasing indices
+put expired entries at the front. A new value removes exactly the strictly
+smaller suffix because the retained values are nonincreasing.
+
+Every active index missing from Q has a later retained witness with strictly
+greater value. When a witness is popped from the back, the new sample is an
+even larger witness. A witness cannot expire before the earlier index it
+covers. Thus no active maximum can be missing. The front has the largest
+retained value, and strict removal preserves equal maxima in arrival order.
+It therefore supplies the earliest maximum. Front indices can only advance
+or stay fixed. Each pop shortens Q, and the finite scan emits once for
+each right endpoint from k-1 through n-1.
+"""
+pitfalls = ["Check i >= k before subtracting k in unsigned arithmetic.", "Use < for back removal, including on plateaus. Use <= for expiration.", "Compare values directly. Subtracting signed values to compare them can overflow."]
+optimizations = ["At most one candidate expires per arrival, so the front loop can be a guarded single pop.", "For k = 1 emit each index directly.", "A ring with k usable slots suffices when expiration precedes insertion. Track occupancy separately if equal head and tail positions could mean either full or empty."]
+example = """
+For x = [6,2,6,1,7] and k = 3, the retained indices after each arrival
+are [0], [0,1], [0,2], [2,3], [4]. At index 2 the second 6 removes the smaller value
+at index 1 but leaves the first 6 in front. Index 0 expires
+on the next arrival, so the second 6 wins. Output is [0,2,4].
+"""
+
+[[invariants]]
+id = "order"
+statement = "Indices strictly increase and values are nonincreasing from front to back."
+when = "After every append."
+
+[[invariants]]
+id = "window"
+statement = "Q ends at index i, contains only indices in [max(0,i-k+1),i] and has between 1 and min(k,i+1) entries."
+when = "After appending sample i."
+
+[[invariants]]
+id = "coverage"
+statement = "For each active index j absent from Q, some index t in Q satisfies t > j and x[t] > x[j]."
+when = "After every append."
+
+[[operations]]
+id = "scan"
+behavior = "Validate k and process the sequence in order, emitting the earliest maximum index of each complete window."
+invariants = ["order", "window", "coverage"]
+
+[complexity]
+symbols = ["n = input length", "k = valid window width"]
+model = "Unit-cost index arithmetic, value comparisons, input reads, output emissions and deque end operations. Excludes external I/O delays."
+space = "O(1+min(n,k)) live auxiliary words with storage acquired on demand. A fixed ring reserves Theta(k) words. Collecting all outputs adds max(0,n-k+1) indices."
+reason = "Each sample enters once and leaves at most once. Each successful back comparison removes one entry and each arrival has at most one failed back comparison. Decreasing or constant input attains the live storage bound."
+
+[[costs]]
+operation = "scan"
+worst = "Theta(n+1) for valid input with on-demand constant-time deque ends. Eagerly initializing k slots adds Theta(k)."
+typical = "Linear full scan for any value distribution. Each arrival takes O(1) amortized work and up to O(min(n,k)) work for one update."
+amortized = "Starting empty, n arrivals cause n appends and at most n pops. There are at most 2n value comparisons."
+io = "For valid input, n sequential reads and max(0,n-k+1) sequential writes. Invalid width requires neither."
+
+[[performance]]
+id = "sensor"
+operation = "scan"
+basis = "analytical"
+workload = "One million 32-bit readings, k = 1024, mostly decreasing with occasional new peaks."
+environment = "Single CPU thread, preallocated ring with 1024 usable slots, each holding one 32-bit index and one 32-bit value."
+expectation = "The ring needs no further allocation. The scan emits 998977 indices with at most two million value comparisons."
+bottlenecks = ["Branch behavior during back removal and output bandwidth."]
+sensitivity = "Increasing data keeps one live entry. Decreasing data fills the ring. Reserved capacity is identical."
+comparison = "Rescanning each complete window left to right takes 1023 value comparisons per result, over one billion in total."
+evidence = "1000000-1024+1 complete windows. The deque uses at most two comparisons per sample on average. Payload is 1024 times 8 bytes."
+limitations = "Counts exclude index tests, queue bookkeeping, padding and output storage. No measured speedup is claimed."
+
+[[performance]]
+id = "plateau"
+operation = "scan"
+basis = "analytical"
+workload = "1024 identical samples followed by one larger sample with k = 1024."
+environment = "Single CPU thread using a preallocated scalar deque and the specified pop loops."
+expectation = "The last arrival expires one front entry and pops 1023 from the back before it can emit. This burst matters for per-sample deadlines."
+bottlenecks = ["Repeated dependent back comparisons on one arrival."]
+sensitivity = "If the last sample equals the plateau, only the front expires. No back entry is removed."
+comparison = "A direct scan uses 1023 value comparisons on each of the two windows. The deque concentrates 1023 successful comparisons on the last arrival."
+evidence = "All 1024 equal entries survive the first full window. After expiration the remaining 1023 are strictly smaller than the new peak."
+limitations = "Operation counts for the stated loops. Bulk removal or a different representation may change instruction counts."
+
+[[observations]]
+scenario = "sensor"
+metric = "memory"
+unit = "bytes"
+statistic = "capacity"
+value = 8192
+scope = "Reserved pair payload only."
+
+[[checks]]
+id = "fixtures"
+operations = ["scan"]
+kind = "example"
+cases = ["tie","invalid","negative-width","empty","short","unit","whole","plateau","separated","decreasing","negative"]
+procedure = "Run each fixture independently. Compare absolute indices in order and instrument reads for invalid widths."
+acceptance = "Match the exact array or error. Invalid widths cause zero reads and zero emissions."
+
+[[checks]]
+id = "reference"
+operations = ["scan"]
+kind = "differential"
+procedure = "Enumerate lengths 0 through 7 over {-1,0,1} and integer widths -1 through n+1 inclusive. For each valid window scan left to right, replacing its winner only on strict improvement."
+acceptance = "Reject nonpositive widths before reading. Otherwise match every reference index and emit immediately on arrival of the corresponding right endpoint."
+
+[[checks]]
+id = "inspection"
+operations = ["scan"]
+kind = "property"
+invariants = ["order","window","coverage"]
+procedure = "Instrument the reference check inputs on the unoptimized deque. After each append independently list active indices with no strictly larger value to their right in the active interval. Count appends, pops and value comparisons."
+acceptance = "Deque indices equal the list in increasing order with corresponding input values. Every valid scan uses n appends, at most n pops and at most 2n value comparisons."
+
+[[cases]]
+id = 'tie'
+operation = 'scan'
+input = '{"x": [5, 5, 1], "k": 2}'
+expected = '[0, 1]'
+
+[[cases]]
+id = 'invalid'
+operation = 'scan'
+input = '{"x": [], "k": 0}'
+error = 'invalid-width'
+
+[[cases]]
+id = 'negative-width'
+operation = 'scan'
+input = '{"x": [3], "k": -1}'
+error = 'invalid-width'
+
+[[cases]]
+id = 'empty'
+operation = 'scan'
+input = '{"x": [], "k": 1}'
+expected = '[]'
+
+[[cases]]
+id = 'short'
+operation = 'scan'
+input = '{"x": [2, 1], "k": 3}'
+expected = '[]'
+
+[[cases]]
+id = 'unit'
+operation = 'scan'
+input = '{"x": [4, 4, -2], "k": 1}'
+expected = '[0, 1, 2]'
+
+[[cases]]
+id = 'whole'
+operation = 'scan'
+input = '{"x": [-3, -1, -1], "k": 3}'
+expected = '[1]'
+
+[[cases]]
+id = 'plateau'
+operation = 'scan'
+input = '{"x": [3, 3, 3, 3, 4], "k": 4}'
+expected = '[0, 4]'
+
+[[cases]]
+id = 'separated'
+operation = 'scan'
+input = '{"x": [6, 2, 6, 1, 7], "k": 3}'
+expected = '[0, 2, 4]'
+
+[[cases]]
+id = 'decreasing'
+operation = 'scan'
+input = '{"x": [5, 4, 3, 2, 1], "k": 3}'
+expected = '[0, 1, 2]'
+
+[[cases]]
+id = 'negative'
+operation = 'scan'
+input = '{"x": [-9, -4, -6, -2], "k": 2}'
+expected = '[1, 1, 3]'

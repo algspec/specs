@@ -12,7 +12,8 @@ A release is a specific immutable TOML file. An editorial recommendation is a se
 | `entries/<id>/<id>-<version>.toml` | One file per release. The directory, filename and `[spec]` identity must agree. |
 | `catalog/<id>.json` | Editorial selection (`recommended_version` or null, optional `preview_version`) and dated notices. |
 | `formats/1.1/` | Algorithm Specification 1.1 standard and stable format reference source. |
-| `formats/1.2/` | Algorithm Specification 1.2 standard, capability reference and machine-readable capability registry snapshot. |
+| `formats/1.2/` | Algorithm Specification 1.2 standard, capability reference and machine-readable capability registry snapshot (previous edition). |
+| `formats/1.3/` | Algorithm Specification 1.3 standard and shared capability reference and registry snapshot (current edition). |
 | `capabilities/1.0/` | AlgSpec Capabilities 1.0.0 reference document. |
 | `taxonomy/terms.json` | Controlled vocabulary: preferred task/domain/technique/input/tag terms, labels, definitions, ID synonyms and search phrases. |
 | `taxonomy/capabilities.json` | Capability registry: stable Boolean questions and applicable preferred task IDs. |
@@ -21,6 +22,7 @@ A release is a specific immutable TOML file. An editorial recommendation is a se
 | `needs/open-tasks.json` | Genuine open editorial requests; the website rotates one on the homepage. |
 | `templates/` | Intentionally incomplete starter, complete example and authoring walkthrough. |
 | `validator/` | Node.js CLI: offline validation, inventory protection and snapshot export. |
+| `scripts/` | Maintainer utilities, including the idempotent `migrate-format-1.3.mjs` metadata migration. |
 | `tests/` | Node test runner tests pinning validation, catalog, route and inventory behaviour. |
 | `.github/` | Validation workflow, website notification after trusted merges and issue forms. |
 
@@ -35,7 +37,7 @@ pnpm install --frozen-lockfile
 node validator/cli.js validate .
 ```
 
-The validator scans `entries/` only; `contrib/` is a staging area and is not validated or published. It parses TOML, dispatches on the quoted `format` (`1.0`, `1.1` or `1.2`), checks the closed schema, references, evidence/status rules, fixtures and catalog eligibility. For 1.2 collections it also validates controlled-vocabulary synonyms, capability registration and task applicability, editorial overlays, relationship targets/cycles and emits discovery diagnostics/reports. Legacy 1.0/1.1 files retain their own schemas, bytes and public paths. It never executes pseudocode, runs contributor code or fetches a URL. Every run is offline and deterministic.
+The validator scans `entries/` only; `contrib/` is a staging area and is not validated or published. It parses TOML, dispatches on the quoted `format` (`1.0`, `1.1`, `1.2` or `1.3`), checks the closed schema, references, evidence/status rules, fixtures and catalog eligibility. For 1.2 and 1.3 collections it also validates controlled-vocabulary synonyms, capability registration and task applicability, editorial overlays, relationship targets/cycles and emits discovery diagnostics/reports. Format 1.3 uses `draft`/`published`/`withdrawn`, requires `independent_ai_review` and `human_review` dates, and recommends only published releases. Legacy 1.0/1.1/1.2 files retain their own schemas, bytes, status rules and public paths. It never executes pseudocode, runs contributor code or fetches a URL. Every run is offline and deterministic.
 
 A contributor changing only wording can use the [website contribution guide](https://algspec.org/contribute/) or the issue forms without cloning the repository or installing frontend tools.
 
@@ -44,7 +46,10 @@ A contributor changing only wording can use the [website contribution guide](htt
 ```bash
 pnpm test
 node validator/cli.js validate .
+node scripts/migrate-format-1.3.mjs . --date 2026-12-31 --dry-run
 ```
+
+The 1.3 migration script creates one PATCH release per current non-withdrawn specification, updates only the authorized `[spec]` metadata and selects the new published release in the catalog. Rerunning it skips specifications whose current release already uses format 1.3.
 
 To produce the typed website snapshot (normally done by the website build):
 
@@ -64,7 +69,7 @@ The snapshot schema (version 2) is versioned separately from the TOML format edi
 - `.gitattributes` marks TOML files as non-text so Git cannot normalise line endings. Do not run a formatter over `entries/`.
 - New algorithm IDs use spelled-out lowercase names with meaningful qualifiers and a 64-character limit; keep common abbreviations in `classification.aliases`. Apply the naming review only to new or unpublished IDs and preserve published IDs, including legacy acronyms.
 - First-time inventory bootstrap is an explicit editor action, shown in the validator help; it is never automatic in publication.
-- Only `reviewed` or `reproduced` releases with no withdrawal notice are eligible for recommendation, and the catalog must explicitly select one. A draft cannot be recommended. A withdrawal notice overrides the embedded status for selection while preserving the embedded status for historical display.
+- Only `published` format 1.3 releases (or legacy `reviewed`/`reproduced` releases) with no withdrawal notice are eligible for recommendation, and the catalog must explicitly select one. Drafts cannot be recommended. A withdrawal notice overrides the embedded status for selection while preserving the embedded status for historical display.
 
 ## Routes and catalog API
 
@@ -76,7 +81,7 @@ The website publishes these routes under `https://algspec.org`:
 | `/specs/<id>/<version>/` | Exact release page with current notices, stable anchors, discovery/capabilities metadata and download links. |
 | `/specs/<id>-<version>.toml` | HTTP 200 original bytes; `Content-Type: application/toml`, attachment filename and immutable caching. |
 | `/specs/<id>.toml` | HTTP 302 to the recommended versioned file, or HTTP 404 with `no-store` when no recommendation exists. |
-| `/formats/1.2/` | Field, capability and relationship reference for current format 1.2 (1.1 and 1.0 remain). |
+| `/formats/1.3/` | Field, capability and relationship reference for current format 1.3 (1.2, 1.1 and 1.0 remain). |
 | `/tasks/`, `/tasks/<task-id>/` | Problem task directory and task pages with capability filters; accepted task ID synonyms redirect to preferred pages. |
 | `/compare/<id-1>/<id-2>/` | Canonical current comparison for two to four method IDs rendered by the sealed Pages Worker. |
 | `/compare/?a=id@version&b=…` | Exact comparison selection retaining displayed versions and notices. |

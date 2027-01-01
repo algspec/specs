@@ -1,0 +1,586 @@
+[spec]
+format = "1.3"
+format_url = "https://algspec.org/formats/1.3/"
+id = "ddsketch"
+version = "1.0.2"
+canonical_url = "https://algspec.org/specs/ddsketch-1.0.2.toml"
+title = "DDSketch"
+summary = "Estimate streaming quantiles such as P95 and P99 with configurable relative error in the reported value. Logarithmic bins retain counts across many orders of magnitude. Independent sketches merge by adding compatible counts."
+status = "published"
+independent_ai_review = ""
+human_review = ""
+language = "en"
+updated = "2026-12-31"
+change = "Migrated to Algorithm Specification 1.3. Updated publication status and added independent AI and human review date fields. No changes to algorithm behavior."
+authors = ["AlgSpec contributors"]
+license = "CC0-1.0"
+origin = "Based on Masson, Rim and Lee (2019). This entry fixes signed stores, a zero threshold, exact rank arithmetic, result quality labels and an optional per-sign limit that folds the smallest magnitudes. The labels and compatibility rules are local interface choices."
+
+[classification]
+kind = "data-structure"
+domains = ["observability", "statistics", "distributed-systems"]
+tasks = ["quantile-estimation", "latency-monitoring", "stream-summarization"]
+techniques = ["logarithmic-binning", "mergeable-sketch", "histogram"]
+inputs = ["numeric-stream"]
+access = ["streaming", "in-memory"]
+execution = ["serial"]
+properties = ["deterministic", "approximate", "online", "mutable", "incremental"]
+aliases = ["DD Sketch"]
+tags = ["percentiles", "relative-error", "p95", "p99", "heavy-tails"]
+resources = ["memory", "cpu", "latency"]
+maturity = "established"
+
+[discovery]
+problems = ["Estimate high percentiles such as P95 and P99 from streaming values with bounded relative error", "Merge latency summaries from many workers into a fleet-wide quantile", "Summarize values spanning several orders of magnitude using limited memory"]
+search_terms = ["relative error quantile sketch", "mergeable percentile summary", "streaming histogram for p99", "distributed latency quantiles", "logarithmic bucket quantile estimator"]
+common_applications = ["Service latency monitoring and SLO reporting", "Distributed tracing and metrics aggregation", "Request duration percentiles across workers", "Observability pipelines summarizing numeric telemetry"]
+
+[capabilities]
+supports_merge = true
+supports_weighted_observations = false
+supports_retractions = false
+supports_sliding_window = false
+supports_time_windows = false
+supports_out_of_order_events = false
+supports_error_target = true
+supports_failure_probability_target = false
+returns_error_bound = false
+supports_rank = false
+supports_select_by_rank = true
+supports_single_pass = true
+requires_known_length = false
+supports_chunked_input = true
+supports_memory_budget = true
+supports_batch_queries = false
+supports_repeated_queries = true
+supports_expiration = false
+supports_multiplicity = true
+
+[assessment]
+applications = [
+  "Aggregate request latency from many workers by merging counts before computing a fleet-wide P99.",
+  "Summarize positive sizes or durations spanning several orders of magnitude when a percentage of the measured value is the meaningful tolerance.",
+  "Track signed observations when the tolerance near zero can be specified separately."
+]
+avoid = [
+  "Exact billing cutoffs, exact extrema or retrieval of the original record at a rank require another data structure.",
+  "A strict memory cap and an unconditional relative guarantee across an unrestricted dynamic range cannot both be assumed for a collapsing store.",
+  "A small batch already resident in memory can be cheaper to sort, particularly when many exact quantiles are needed."
+]
+strengths = [
+  "For an intact bin the error bound is deterministic and independent of the distribution, sample count and requested rank.",
+  "Workers can aggregate unequal sample counts without transferring observations or averaging percentiles.",
+  "With fixed range and accuracy, repeated observations increase counters without increasing the number of bins."
+]
+drawbacks = [
+  "A distant outlier can force a dense array to allocate many empty bins or a bounded store to lose resolution near zero.",
+  "Mapping and endpoint correction can dominate ingestion. A sparse map may need sorting before each query.",
+  "There is no guarantee on the rank of the returned numerical estimate in a distribution with ties or gaps."
+]
+implementation = "hard"
+difficulty_reason = "The count operations are simple. Exact bin boundaries, extreme exponents, signed traversal and preserving collapse information under arbitrary merge trees require coordinated numerical and structural checks."
+failure_modes = [
+  "Comparing latency sketches expressed in different units corrupts the aggregate even when accuracy parameters match.",
+  "Traversing negative indices in ascending order reverses the numerical order of negative observations.",
+  "Silently collapsing bins can make a reported percentile violate the advertised tolerance.",
+  "Rounding q times a large count in binary64 can choose a neighboring rank across a large value gap."
+]
+supersession = "unknown"
+selection_advice = "Choose accuracy from the allowed error at an operational threshold. At 200 ms a 1% intact-bin guarantee allows 2 ms of value error. If near-zero results matter, keep the zero threshold at zero. Inspect collapsed results before relying on a fixed budget. The optional bin-limit caps retained index span per sign and folds counts beyond it, bounding stored counters at a documented accuracy cost."
+
+[[relations]]
+kind = "alternative"
+target = "Exact sorting"
+reason = "Sorting retains every sample and answers exact order statistics by index. DDSketch replaces repeated values in the same interval with a count and sacrifices within-bin order."
+
+[[relations]]
+kind = "alternative"
+target = "t-digest"
+reason = "A t-digest adapts centroid sizes to rank and emphasizes the tails. DDSketch fixes bin widths relative to magnitude. Small rank errors can correspond to large value errors across a tail gap."
+sources = ["paper", "tdigest"]
+
+[[relations]]
+kind = "alternative"
+target = "Fixed-width histogram"
+reason = "Uniform width w gives absolute error at most w/2 for midpoint estimates in covered bins. Its relative error can grow near zero and covering a distant tail requires more bins or overflow handling."
+
+[contract]
+inputs = """
+Accept one finite binary64 observation per update in a declared common unit. Interpret its stored bits as an exact real value. Both signs and subnormals are supported. Quantiles q are exact rational numbers in [0,1]. Treat a decimal request such as 0.99 as 99/100. Merges accept distinct compatible sketches of the same metric and unit.
+"""
+outputs = """
+An update or merge reports success. A quantile query returns (estimate, quality) with quality relative, zero or collapsed. For n > 0 let x be the observation at zero-based sorted rank floor(q*(n-1)), counting duplicates. There is no interpolation. Estimates are exact mathematical representatives, expressible symbolically as (sign, index, alpha) or as rationals. A zero result has estimate 0.
+"""
+preconditions = [
+  "Use the same metric, unit, mapping version, exact accuracy, zero threshold, cap and collapse direction for merging. Dense and sparse layouts can differ.",
+  "Serialize mutations. A merge contributes the source multiset once per call. Use disjoint partitions if each original observation should count once."
+]
+postconditions = [
+  "A successful add increases n by one. Merge replaces the destination multiset summary by the summary of the multiset union with multiplicities and leaves the source unchanged.",
+  "Query preserves the sketch. Every result identifies the guarantee applicable to its selected bin."
+]
+errors = [
+  "Reject invalid settings as invalid-config and NaN or infinite observations as nonfinite. Reject nonfinite or out-of-range q as invalid-quantile before checking emptiness. A valid query on an empty sketch fails as empty.",
+  "Reject self-merge and configuration, unit or metric mismatch as incompatible. Reject malformed imported counts, extrema or indices as invalid-state.",
+  "Use exact counters or checked additions. Signal count-overflow, index-overflow, precision-failure or allocation-failure when representation, proof or storage fails. Leave existing state unchanged on failure. Prepare fallible work before committing."
+]
+edge_cases = [
+  "Both signed zeros contribute to one zero count. A nonzero magnitude exactly equal to the zero threshold also enters that count.",
+  "For one observation all q select it. At q = 0 and q = 1 select the bins containing the minimum and maximum. Estimates need not be observed values.",
+  "An empty compatible source is an identity. Repeating a merge counts the source again.",
+  "A cap of one can collapse an entire sign into one bin. The other sign and the zero count remain independent."
+]
+freedom = ["Choose sparse or dense counters, indexed prefix sums, lazy ordering and endpoint caches. Preserve the specified bins, counts, quality labels and rank.", "Use any numerical implementation that certifies the required decisions and output error."]
+accuracy = """
+For quality relative and nonzero x, |estimate - x| <= alpha * |x|. Quality zero gives |estimate - x| <= tau, exact for x = 0. No relative guarantee is claimed for nonzero values absorbed into zero. Quality collapsed has no promised alpha bound. All ranks including endpoints are supported, but the selected bin determines the guarantee. This is a value bound on the empirical order statistic, independent of sampling error in estimating a population quantile.
+"""
+
+[[parameters]]
+id = "relative-accuracy"
+type = "real"
+min = 0
+min_open = true
+max = 1
+max_open = true
+default = 0.01
+meaning = "Alpha is the requested maximum relative value error for intact nonzero bins. Fix its exact rational interpretation at construction and retain that identity across workers."
+guidance = "The example uses exactly 1/100. Reducing alpha approximately doubles the bin count when halved at small alpha and fixed magnitude range."
+
+[[parameters]]
+id = "zero-threshold"
+type = "real"
+min = 0
+default = 0
+meaning = "Tau is a finite nonnegative cutoff in the observation unit. Magnitudes at or below it return zero when selected."
+guidance = "Choose a positive cutoff only if the corresponding absolute error is acceptable. A zero cutoff preserves relative treatment of subnormals."
+
+[[parameters]]
+id = "bin-limit"
+type = "integer"
+min = 1
+meaning = "Optional limit C on the retained index span per sign. Omission disables collapse. The zero count is separate."
+guidance = "For each sign allow at least maxIndex - minIndex + 1 slots to retain the full observed range. This policy preserves high positive magnitudes and very negative values. It may degrade the upper quantiles of negative-only data."
+
+[method]
+state = """
+Initialize n and the zero count to zero. Maintain independent negative and positive magnitude stores. A store contains integer counts keyed by signed integer index i and, when nonempty, the minimum and maximum ORIGINAL indices L and H, including any later folded away. Missing counts are zero. Use the same numerical unit everywhere, with index zero anchored at magnitude 1.
+
+For a magnitude interval (a,b], choose a representative v whose limiting errors at the two ends agree. Solving v/a - 1 = 1 - v/b = alpha gives b/a = gamma = (1+alpha)/(1-alpha) and v = 2ab/(a+b). Thus bin i covers (gamma^(i-1), gamma^i] and its representative is v_i = (1-alpha)*gamma^i = (1+alpha)*gamma^(i-1). Negative bins use -v_i.
+"""
+steps = """
+1. Add x. Validate it and reserve counter capacity. If |x| <= tau increment the zero count. Otherwise select the sign and set y = |x|. Compute i = ceil(log(y)/log(gamma)), verifying gamma^(i-1) < y <= gamma^i. Initialize or widen the original extrema of that sign with i. Increment count i and apply step 2. Increment n once.
+
+2. Normalize each changed sign. With no cap or an empty store do nothing. Otherwise compute F = H-C+1. Transfer all counts at indices j < F into index F, preserving any count already there. Delete the transferred entries. Keep L unchanged. The floor bin is affected by collapse exactly when L < F. A new observation below an existing floor can go directly into F. When H rises, fold the previous floor again if necessary.
+
+3. Query q. Validate q and n. For q = p/d use integer division r = (p*(n-1)) div d with a wide enough product. Visit the negative store by decreasing index, then the zero count, then the positive store by increasing index. For each count c, if r >= c subtract c and continue. Otherwise select that bin. Return (0, zero) for the center. For either sign return the signed representative with quality collapsed if C exists, the index equals F and L < F. Otherwise return quality relative. Do not interpolate between bins.
+
+4. Merge. Check compatibility and capacity. Add n and zero counts separately. For each sign take the minimum original L and maximum original H over the nonempty inputs. If neither has data keep the sign empty. With no cap sum counts by index. With a cap compute the combined floor from the combined H and add each input count at j to max(j,F) in the result. Retain the combined original extrema. Commit the new destination only after all checks succeed. Never treat a bin representative as a fresh observation.
+"""
+correctness = """
+For y in (a,b], v/y decreases from a limiting 1+alpha to 1-alpha. This proves the relative bound including the closed upper edge. Negation preserves absolute relative error. Signed traversal orders all intervals from smallest to largest. Folding combines adjacent intervals on one side only and preserves their total multiplicity, so no rank outside the folded interval changes bins. Subtracting counts therefore selects the interval containing the exact order statistic.
+
+For a fixed sign the combined H never decreases. Its floor F is at least each input floor f. Since max(max(j,f),F) = max(j,F), earlier collapses give precisely the same final counts as folding original indices once. Minima and maxima also combine associatively and commutatively. Hence compatible merge trees agree with one pass, including the quality labels. Each scan terminates on a finite set of bins.
+"""
+pitfalls = [
+  "A negative index means magnitude below or equal to a bin boundary near one. It does not encode the sign of the observation.",
+  "A logarithm rounded just above an integer can advance an exact boundary into the wrong bin. Verify both inequalities. An arbitrary epsilon moves other valid inputs across a boundary.",
+  "Skipping an empty range in a dense store is safe. Dropping its index offset changes every subsequent representative.",
+  "Do not average shard P99 values. Merge counts and select the global rank.",
+  "The largest occupied magnitude index alone cannot tell whether the floor bin was collapsed. Preserve original minima or equivalent provenance."
+]
+optimizations = [
+  "Dense stores use a contiguous counter array and an index offset. Grow geometrically and reserve space on both ends. They favor nearby indices and sequential queries. For capped stores use a ring and fold before allocating any distant span.",
+  "Sparse stores keep only occupied keys. A balanced map provides ordered traversal. A hash map can sort keys once per mutation epoch or merge sorted snapshots. Sparse storage avoids allocating long empty gaps.",
+  "For many quantiles, sort requested ranks and answer them in one traversal. A cumulative-count index accelerates repeated queries at the expense of updates.",
+  "Cache verified boundaries by index and mapping identity. Bound the cache separately when a strict memory budget applies."
+]
+implementation_notes = [
+  "Use log1p(alpha) - log1p(-alpha) as a stable approximation of log(gamma). Use the quotient only as a guess. Increase i while y > gamma^i and decrease it while y <= gamma^(i-1). Use certified intervals and an exact fallback for equality. For rational alpha, integer cross-products can resolve endpoint comparisons.",
+  "The companion code caches the largest binary64 value no greater than each exact rational upper endpoint. Comparing binary64 magnitudes with that directed cutoff gives the exact upper test even at subnormals. Clamp a boundary above the finite maximum to that maximum for comparisons only.",
+  "The mathematical representative can exceed the finite binary64 range or round to zero. Preserve a symbolic or rational value. For finite-precision output, certify the rounded result against both endpoints or construct narrower bins with enough error reserved for output rounding. A finite rounded display alone does not establish the exact guarantee.",
+  "The cap bounds counters to 2*C+1 including zero. It does not bound bytes used by arbitrary-precision arithmetic, caches or growing counts. Fixed-size deployments need checked ranges and a separate scratch-space budget."
+]
+example = """
+Take alpha = 1/3, gamma = 2 and tau = 0. Worker A records [-4, 0, 1] and worker B records [-1, 2, 8]. The merged negative indices in traversal order are 2, 0. Then comes zero, then positive indices 0, 1, 3. At q = 0.95 rank 4 selects 2 and returns 4/3. At q = 1 rank 5 selects 8 and returns 16/3. With C = 2 the positive floor is 2. Both 1 and 2 move to that floor and P95 returns 8/3 tagged collapsed. The maximum retains its relative guarantee.
+"""
+
+[[invariants]]
+id = "mass"
+statement = "All counts are nonnegative integers. The zero count plus both sign totals equals n."
+when = "Initially and after each committed mutation."
+
+[[invariants]]
+id = "placement"
+statement = "Each magnitude above tau contributes exactly once at its original index j or, under a cap, at max(j,H-C+1) in its own sign. L and H describe original indices."
+when = "After every update and merge."
+
+[[invariants]]
+id = "order"
+statement = "Descending negative indices, zero and ascending positive indices partition the sorted observations into consecutive rank intervals. The residual rank equals the target rank minus all preceding counts."
+when = "Before each query selection test."
+
+[[operations]]
+id = "add"
+behavior = "Incorporate one observation with unit multiplicity using steps 1 and 2."
+invariants = ["mass", "placement"]
+
+[[operations]]
+id = "query"
+behavior = "Return a signed value estimate and its quality for one empirical quantile using step 3."
+invariants = ["mass", "placement", "order"]
+
+[[operations]]
+id = "merge"
+behavior = "Combine a compatible source into a distinct destination using step 4."
+invariants = ["mass", "placement"]
+
+[complexity]
+symbols = [
+  "n = number of accepted observations including merges",
+  "b = occupied nonzero bins across both signs",
+  "s = sum of retained index spans across signs, counting gaps",
+  "B = sum of occupied bin counts of both merge inputs",
+  "S = total dense slots traversed in both inputs and the merged output",
+  "C = optional per-sign span limit",
+  "T = cost of a verified logarithmic mapping",
+  "V = cost of constructing the output representative"
+]
+model = "Count and index operations cost one word operation within supported ranges. Baseline uses ordered balanced sparse maps with split and join or dense arrays. T and V include numerical precision costs. Symbolic output makes V constant. The Python benchmark instead sorts dictionary keys on query."
+space = "O(1+b) sparse or O(1+s) dense. While merging, staged output requires O(1+B) sparse or O(1+S) dense peak including inputs. Under a cap b <= s <= 2*C. Excludes variable-precision arithmetic workspace and optional caches."
+reason = "For one sign with magnitudes from m to M, occupied span is at most 1 + ceil(log(M/m)/log(gamma)) before capping. Since log(gamma) is approximately 2*alpha for small alpha, dense storage grows logarithmically with dynamic range and roughly inversely with accuracy tolerance. Sparse b is also at most n. Merging two sparse ordered streams permits linear construction of a balanced result."
+
+[[costs]]
+operation = "add"
+worst = "O(T + 1 + b) sparse with bulk prefix removal, or O(T + 1 + s) dense using the post-update span"
+typical = "An existing dense slot costs O(T + 1). An ordered sparse update costs O(T + log(b+2)) without a bulk fold. Hash lookup is expected constant under ordinary hashing."
+auxiliary = "O(1) for an existing dense slot, up to O(1+s) for dense relocation, excluding mapping workspace."
+
+[[costs]]
+operation = "query"
+worst = "O(1 + b + V) ordered sparse or O(1 + s + V) dense"
+typical = "A forward scan for P99 of positive latency often crosses most occupied bins. Sorting unsorted sparse keys per call adds O(b log(b+2))."
+auxiliary = "O(1) for a dense scan or O(log(b+2)) for tree traversal. Sorting keys uses O(b) additional words."
+
+[[costs]]
+operation = "merge"
+worst = "O(1 + B) ordered sparse with linear bulk build or O(1 + S) dense"
+typical = "Matching dense offsets allow contiguous addition. A dictionary merge takes expected O(1+B) without collapse. Repeatedly scanning a capped dictionary on every new maximum can cost O(1+B*C)."
+auxiliary = "O(1+B) sparse or O(1+S) dense for a staged result."
+
+[[performance]]
+id = "latency-add"
+operation = "add"
+basis = "measured"
+workload = "10000 independent draws using random.Random(8100) and lognormvariate(log(20), 0.75) in milliseconds. Alpha = 1/100, tau = 0, no cap. Construct one sketch and ingest the entire stream."
+environment = "Linux x86-64 sandbox, CPython 3.12.16, one thread, sparse dictionaries, shared warm endpoint cache, in-memory data. Processor model and host load unavailable."
+expectation = "The 20 validation streams occupied 236 to 250 bins. The measured build took 21773.378 microseconds for 10000 samples."
+bottlenecks = ["Verified endpoint lookups", "Python loop overhead"]
+sensitivity = "Larger dynamic range increases distinct endpoints. Cold rational endpoint construction can dominate a first pass."
+comparison = "Python sorted on the same resident list took a median 1500.929 microseconds. Sorting was faster here and retains the full list."
+evidence = "Companion benchmark uses perf_counter_ns. Validation separately uses seeds 8100 through 8119 and sorted order statistics."
+limitations = "Synthetic streams and one process. Python rational arithmetic and interpreter overhead limit extrapolation. No timing comparison with native sketches."
+implementation = "ddsketch-benchmark.py v1.0.0, CPython 3.12.16 standard library"
+protocol = "Run python3 ddsketch-benchmark.py. Generate inputs before timing. After validation warm each callable once and time 11 repetitions in one process. Report median elapsed nanoseconds divided by 1000. Exclude input generation, comparison and previous result destruction."
+runs = 1
+date = "2026-12-30"
+
+[[observations]]
+scenario = "latency-add"
+metric = "latency"
+unit = "us"
+statistic = "median"
+value = 21773.378
+samples = 11
+scope = "Elapsed microseconds for one complete timed batch. Construct one sketch and ingest the entire stream."
+
+[[performance]]
+id = "latency-query"
+operation = "query"
+basis = "measured"
+workload = "10000 independent draws using random.Random(8100) and lognormvariate(log(20), 0.75) in milliseconds. Alpha = 1/100, tau = 0, no cap. Compute P95 and P99 separately on the finished sketch."
+environment = "Linux x86-64 sandbox, CPython 3.12.16, one thread, sparse dictionaries, shared warm endpoint cache, in-memory data. Processor model and host load unavailable."
+expectation = "The pair took 48.211 microseconds. Maximum P95 and P99 relative errors over 20 streams were 0.9380% and 0.9323%."
+bottlenecks = ["Key sorting", "Rational powers"]
+sensitivity = "The reference sorts occupied keys for each quantile. Narrower bins or a larger magnitude range can make the two scans more expensive."
+comparison = "Exact sorting took 1500.929 microseconds before two direct rank reads. The sketch timing also excludes construction. An already sorted array answers both ranks by direct indexing."
+evidence = "Companion benchmark uses perf_counter_ns. Validation separately uses seeds 8100 through 8119 and sorted order statistics."
+limitations = "Synthetic streams and one process. Python rational arithmetic and interpreter overhead limit extrapolation. No timing comparison with native sketches."
+implementation = "ddsketch-benchmark.py v1.0.0, CPython 3.12.16 standard library"
+protocol = "Run python3 ddsketch-benchmark.py. Generate inputs before timing. After validation warm each callable once and time 11 repetitions in one process. Report median elapsed nanoseconds divided by 1000. Exclude input generation, comparison and previous result destruction."
+runs = 1
+date = "2026-12-30"
+
+[[observations]]
+scenario = "latency-query"
+metric = "latency"
+unit = "us"
+statistic = "median"
+value = 48.211
+samples = 11
+scope = "Elapsed microseconds for one complete timed batch. Compute P95 and P99 separately on the finished sketch."
+
+[[observations]]
+scenario = "latency-query"
+metric = "error-rate"
+unit = "fraction"
+statistic = "maximum"
+value = 0.009379773862807942
+samples = 20
+scope = "Absolute value error divided by the exact positive order statistic. Maximum for P95 once per stream over 20 streams, seeds 8100 through 8119. Ratios converted to binary64 after exact comparisons."
+
+[[observations]]
+scenario = "latency-query"
+metric = "error-rate"
+unit = "fraction"
+statistic = "maximum"
+value = 0.009323273728795994
+samples = 20
+scope = "Absolute value error divided by the exact positive order statistic. Maximum for P99 once per stream over 20 streams, seeds 8100 through 8119. Ratios converted to binary64 after exact comparisons."
+
+[[observations]]
+scenario = "latency-query"
+metric = "error-rate"
+unit = "fraction"
+statistic = "maximum"
+value = 0.009994379702334012
+samples = 2020
+scope = "Absolute value error divided by the exact positive order statistic. Maximum for 101 ranks per stream at q = j/100 for j = 0 through 100 over 20 streams, seeds 8100 through 8119. Ratios converted to binary64 after exact comparisons."
+
+[[performance]]
+id = "latency-merge"
+operation = "merge"
+basis = "measured"
+workload = "10000 independent draws using random.Random(8100) and lognormvariate(log(20), 0.75) in milliseconds. Alpha = 1/100, tau = 0, no cap. Combine eight independently built round-robin shards into a fresh sketch."
+environment = "Linux x86-64 sandbox, CPython 3.12.16, one thread, sparse dictionaries, shared warm endpoint cache, in-memory data. Processor model and host load unavailable."
+expectation = "Combining eight summaries took 290.618 microseconds. Both tested merge orders matched single-pass counts and quantile results exactly."
+bottlenecks = ["Dictionary updates", "Repeated bins across shards"]
+sensitivity = "Work follows the sum of shard occupancies. Additional shards duplicate common bins across inputs."
+comparison = "Rebuilding one sketch from the raw stream took 21773.378 microseconds. The merge timing excludes shard creation and transfer."
+evidence = "Companion benchmark uses perf_counter_ns. Validation separately uses seeds 8100 through 8119 and sorted order statistics."
+limitations = "Synthetic streams and one process. Python rational arithmetic and interpreter overhead limit extrapolation. No timing comparison with native sketches."
+implementation = "ddsketch-benchmark.py v1.0.0, CPython 3.12.16 standard library"
+protocol = "Run python3 ddsketch-benchmark.py. Generate inputs before timing. After validation warm each callable once and time 11 repetitions in one process. Report median elapsed nanoseconds divided by 1000. Exclude input generation, comparison and previous result destruction."
+runs = 1
+date = "2026-12-30"
+
+[[observations]]
+scenario = "latency-merge"
+metric = "latency"
+unit = "us"
+statistic = "median"
+value = 290.618
+samples = 11
+scope = "Elapsed microseconds for one complete timed batch. Combine eight independently built round-robin shards into a fresh sketch."
+
+[[performance]]
+id = "pareto-add"
+operation = "add"
+basis = "measured"
+workload = "10000 independent draws using random.Random(8100) and paretovariate(1.2) in milliseconds with scale 1. Alpha = 1/100, tau = 0, no cap. Construct one sketch and ingest the entire stream."
+environment = "Linux x86-64 sandbox, CPython 3.12.16, one thread, sparse dictionaries, shared warm endpoint cache, in-memory data. Processor model and host load unavailable."
+expectation = "The 20 validation streams occupied 247 to 264 bins. The measured build took 38915.558 microseconds for 10000 samples."
+bottlenecks = ["Verified endpoint lookups", "Python loop overhead"]
+sensitivity = "Larger dynamic range increases distinct endpoints. Cold rational endpoint construction can dominate a first pass."
+comparison = "Python sorted on the same resident list took a median 1926.855 microseconds. Sorting was faster here and retains the full list."
+evidence = "Companion benchmark uses perf_counter_ns. Validation separately uses seeds 8100 through 8119 and sorted order statistics."
+limitations = "Synthetic streams and one process. Python rational arithmetic and interpreter overhead limit extrapolation. No timing comparison with native sketches."
+implementation = "ddsketch-benchmark.py v1.0.0, CPython 3.12.16 standard library"
+protocol = "Run python3 ddsketch-benchmark.py. Generate inputs before timing. After validation warm each callable once and time 11 repetitions in one process. Report median elapsed nanoseconds divided by 1000. Exclude input generation, comparison and previous result destruction."
+runs = 1
+date = "2026-12-30"
+
+[[observations]]
+scenario = "pareto-add"
+metric = "latency"
+unit = "us"
+statistic = "median"
+value = 38915.558
+samples = 11
+scope = "Elapsed microseconds for one complete timed batch. Construct one sketch and ingest the entire stream."
+
+[[performance]]
+id = "pareto-query"
+operation = "query"
+basis = "measured"
+workload = "10000 independent draws using random.Random(8100) and paretovariate(1.2) in milliseconds with scale 1. Alpha = 1/100, tau = 0, no cap. Compute P95 and P99 separately on the finished sketch."
+environment = "Linux x86-64 sandbox, CPython 3.12.16, one thread, sparse dictionaries, shared warm endpoint cache, in-memory data. Processor model and host load unavailable."
+expectation = "The pair took 48.211 microseconds. Maximum P95 and P99 relative errors over 20 streams were 0.9887% and 0.9592%."
+bottlenecks = ["Key sorting", "Rational powers"]
+sensitivity = "The reference sorts occupied keys for each quantile. Narrower bins or a larger magnitude range can make the two scans more expensive."
+comparison = "Exact sorting took 1926.855 microseconds before two direct rank reads. The sketch timing also excludes construction. An already sorted array answers both ranks by direct indexing."
+evidence = "Companion benchmark uses perf_counter_ns. Validation separately uses seeds 8100 through 8119 and sorted order statistics."
+limitations = "Synthetic streams and one process. Python rational arithmetic and interpreter overhead limit extrapolation. No timing comparison with native sketches."
+implementation = "ddsketch-benchmark.py v1.0.0, CPython 3.12.16 standard library"
+protocol = "Run python3 ddsketch-benchmark.py. Generate inputs before timing. After validation warm each callable once and time 11 repetitions in one process. Report median elapsed nanoseconds divided by 1000. Exclude input generation, comparison and previous result destruction."
+runs = 1
+date = "2026-12-30"
+
+[[observations]]
+scenario = "pareto-query"
+metric = "latency"
+unit = "us"
+statistic = "median"
+value = 48.211
+samples = 11
+scope = "Elapsed microseconds for one complete timed batch. Compute P95 and P99 separately on the finished sketch."
+
+[[observations]]
+scenario = "pareto-query"
+metric = "error-rate"
+unit = "fraction"
+statistic = "maximum"
+value = 0.009886937606722195
+samples = 20
+scope = "Absolute value error divided by the exact positive order statistic. Maximum for P95 once per stream over 20 streams, seeds 8100 through 8119. Ratios converted to binary64 after exact comparisons."
+
+[[observations]]
+scenario = "pareto-query"
+metric = "error-rate"
+unit = "fraction"
+statistic = "maximum"
+value = 0.009591539113164408
+samples = 20
+scope = "Absolute value error divided by the exact positive order statistic. Maximum for P99 once per stream over 20 streams, seeds 8100 through 8119. Ratios converted to binary64 after exact comparisons."
+
+[[observations]]
+scenario = "pareto-query"
+metric = "error-rate"
+unit = "fraction"
+statistic = "maximum"
+value = 0.009998902111370637
+samples = 2020
+scope = "Absolute value error divided by the exact positive order statistic. Maximum for 101 ranks per stream at q = j/100 for j = 0 through 100 over 20 streams, seeds 8100 through 8119. Ratios converted to binary64 after exact comparisons."
+
+[[performance]]
+id = "pareto-merge"
+operation = "merge"
+basis = "measured"
+workload = "10000 independent draws using random.Random(8100) and paretovariate(1.2) in milliseconds with scale 1. Alpha = 1/100, tau = 0, no cap. Combine eight independently built round-robin shards into a fresh sketch."
+environment = "Linux x86-64 sandbox, CPython 3.12.16, one thread, sparse dictionaries, shared warm endpoint cache, in-memory data. Processor model and host load unavailable."
+expectation = "Combining eight summaries took 216.077 microseconds. Both tested merge orders matched single-pass counts and quantile results exactly."
+bottlenecks = ["Dictionary updates", "Repeated bins across shards"]
+sensitivity = "Work follows the sum of shard occupancies. Additional shards duplicate common bins across inputs."
+comparison = "Rebuilding one sketch from the raw stream took 38915.558 microseconds. The merge timing excludes shard creation and transfer."
+evidence = "Companion benchmark uses perf_counter_ns. Validation separately uses seeds 8100 through 8119 and sorted order statistics."
+limitations = "Synthetic streams and one process. Python rational arithmetic and interpreter overhead limit extrapolation. No timing comparison with native sketches."
+implementation = "ddsketch-benchmark.py v1.0.0, CPython 3.12.16 standard library"
+protocol = "Run python3 ddsketch-benchmark.py. Generate inputs before timing. After validation warm each callable once and time 11 repetitions in one process. Report median elapsed nanoseconds divided by 1000. Exclude input generation, comparison and previous result destruction."
+runs = 1
+date = "2026-12-30"
+
+[[observations]]
+scenario = "pareto-merge"
+metric = "latency"
+unit = "us"
+statistic = "median"
+value = 216.077
+samples = 11
+scope = "Elapsed microseconds for one complete timed batch. Combine eight independently built round-robin shards into a fresh sketch."
+
+[[checks]]
+id = "examples"
+operations = ["add", "query", "merge"]
+kind = "example"
+procedure = "Start empty with alpha = 1/3, tau = 0 unless specified and no cap unless cap is given. Add xs in order. If ys is present independently add it to a compatible sketch and merge it into the first. If q is present parse it as a rational string and return [reduced rational string, quality]. Otherwise report the add error. The string NaN denotes a nonfinite observation."
+acceptance = "Return the exact pair or error shown. An unsuccessful update preserves every previous count."
+cases = ["boundary", "signed", "small", "shards", "fold", "maximum", "empty-sketch", "nan"]
+
+[[cases]]
+id = "boundary"
+operation = "query"
+input = '{"xs":[2],"q":"1"}'
+expected = '["4/3","relative"]'
+
+[[cases]]
+id = "signed"
+operation = "query"
+input = '{"xs":[-1,0,-4,2],"q":"0"}'
+expected = '["-8/3","relative"]'
+
+[[cases]]
+id = "small"
+operation = "query"
+input = '{"xs":[-0.125,0,0.125],"tau":0.125,"q":"1"}'
+expected = '["0","zero"]'
+
+[[cases]]
+id = "shards"
+operation = "merge"
+input = '{"xs":[-4,0,1],"ys":[-1,2,8],"q":"19/20"}'
+expected = '["4/3","relative"]'
+
+[[cases]]
+id = "fold"
+operation = "merge"
+input = '{"xs":[-4,0,1],"ys":[-1,2,8],"cap":2,"q":"19/20"}'
+expected = '["8/3","collapsed"]'
+
+[[cases]]
+id = "maximum"
+operation = "query"
+input = '{"xs":[1,2,8],"cap":2,"q":"1"}'
+expected = '["16/3","relative"]'
+
+[[cases]]
+id = "empty-sketch"
+operation = "query"
+input = '{"xs":[],"q":"1/2"}'
+error = "empty"
+
+[[cases]]
+id = "nan"
+operation = "add"
+input = '{"xs":[1,"NaN"]}'
+error = "nonfinite"
+
+[[checks]]
+id = "distribution-study"
+operations = ["add", "query", "merge"]
+kind = "statistical"
+seed = 8100
+invariants = ["mass", "placement", "order"]
+procedure = """
+Use CPython 3.12 random.Random independently for each seed from 8100 through 8119 and each distribution. Draw 10000 values per stream from lognormvariate(log(20),0.75) or paretovariate(1.2). Set alpha = 1/100, tau = 0 and no cap. Build one sketch in stream order and eight independent sketches by assigning sample j to shard j mod 8. Merge into an empty destination in shard order and separately merge adjacent pairs in a balanced tree. Sort the raw values. For each q = j/100, j = 0 through 100, compute the exact rank by integer arithmetic and compare the rational estimate to the exact binary64 observation at that rank.
+"""
+acceptance = "All 4040 single-pass queries satisfy the relative bound without a tolerance fudge factor. Both merge trees reproduce the original sketch counts, extrema and all labeled results. Report maximum relative errors separately for P95, P99 and all ranks. This finite experiment checks implementations and cannot prove the universal bound."
+
+[[checks]]
+id = "boundary-sweep"
+operations = ["add", "query"]
+kind = "numerical"
+invariants = ["placement", "order"]
+procedure = "Set alpha = 1/3, tau = 0 and no cap. For every integer i from -15 to 15 add the predecessor of 2^i, the endpoint and its successor in separate singleton sketches. Repeat with negated magnitudes. Also check both signs of the smallest positive binary64 subnormal and largest finite binary64 against rational representatives."
+acceptance = "Predecessor and endpoint map to i, successor to i+1 on each sign. Relative errors are at most 1/3 even where rounding a representative to binary64 would lose precision."
+
+[[checks]]
+id = "folding"
+operations = ["add", "merge", "query"]
+kind = "property"
+invariants = ["mass", "placement", "order"]
+procedure = "For caps 1, 4, 64 and no cap, repeat [0,-0,-1,1,-2,2,-8,8,0.125,-0.125] 31 times with alpha = 1/3 and tau = 0.125. Use the two merge trees and rank grid of distribution-study. Repeat with the seed 8100 Pareto stream at alpha = 1/100 and tau = 0."
+acceptance = "For each configuration both merged states equal the one-pass state. All intact estimates meet the relative bound and every zero result meets the absolute bound. No collapsed result is tested as if it had a relative guarantee."
+
+[[checks]]
+id = "rejection"
+operations = ["add", "query", "merge"]
+kind = "property"
+procedure = "Start with a singleton. Separately try each infinity and NaN, q = -1 and 2, self-merge, and merges with different alpha, tau or cap. Compare state before and after each call."
+acceptance = "Each call fails with its specified error and leaves both inputs unchanged."
+
+[[sources]]
+id = "paper"
+kind = "paper"
+title = "DDSketch: A fast and fully-mergeable quantile sketch with relative-error guarantees"
+authors = ["Charles Masson", "Jee E. Rim", "Homin K. Lee"]
+year = 2019
+locator = "https://arxiv.org/abs/1908.10693"
+note = "Section 2.1 derives logarithmic buckets and representative values. The present benchmarks are independent synthetic measurements."
+
+[[sources]]
+id = "tdigest"
+kind = "paper"
+title = "Computing Extremely Accurate Quantiles Using t-Digests"
+authors = ["Ted Dunning", "Otmar Ertl"]
+year = 2019
+locator = "https://arxiv.org/abs/1902.04023"
+note = "Basis for the qualitative comparison of rank-sensitive centroid allocation with magnitude-based bins."

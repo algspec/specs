@@ -1,0 +1,462 @@
+[spec]
+format = "1.3"
+format_url = "https://algspec.org/formats/1.3/"
+id = "adaptive-radix-tree"
+version = "1.0.2"
+canonical_url = "https://algspec.org/specs/adaptive-radix-tree-1.0.2.toml"
+title = "Adaptive Radix Tree"
+summary = "Maintain an ordered map of variable-length byte strings. Each branch chooses one of four layouts according to its child count. Compressed paths skip shared bytes, and a lone key stays in a leaf until another key requires a branch."
+status = "published"
+independent_ai_review = ""
+human_review = ""
+language = "en"
+updated = "2026-12-31"
+change = "Migrated to Algorithm Specification 1.3. Updated publication status and added independent AI and human review date fields. No changes to algorithm behavior."
+authors = ["AlgSpec contributors"]
+license = "CC0-1.0"
+origin = "Based on the Adaptive Radix Tree of Leis, Kemper and Neumann. This entry specifies a serial map with separate terminal records, complete compressed prefixes, explicit resize thresholds and half-open ranges. These choices define the behavior of this variant."
+
+[classification]
+kind = "data-structure"
+domains = ["databases", "information-retrieval"]
+tasks = ["ordered-map", "exact-match", "prefix-search", "range-scan"]
+techniques = ["radix-tree", "path-compression", "lazy-expansion", "adaptive-node-layout"]
+inputs = ["byte-strings", "key-value-pairs"]
+access = ["in-memory", "random-access"]
+execution = ["serial", "simd"]
+properties = ["deterministic", "exact", "online", "mutable", "adaptive", "incremental"]
+aliases = ["ART"]
+tags = ["trie", "ordered-index", "binary-keys"]
+resources = ["memory", "latency", "cpu"]
+maturity = "established"
+
+[discovery]
+problems = ["Maintain a sorted key-value map with fast lookups on variable-length byte keys", "Find all keys sharing a prefix without scanning the entire dictionary", "Answer ordered range scans and point queries from one in-memory index"]
+search_terms = ["compressed byte trie", "cache conscious ordered map", "memory efficient prefix tree", "adaptive prefix tree index", "in-memory ordered key lookup"]
+common_applications = ["In-memory database indexes", "Dictionaries of file paths and names", "Binary symbol tables with dense prefixes", "Prefix autocomplete over stored byte keys"]
+
+[capabilities]
+supports_insertion = true
+supports_deletion = true
+supports_incremental_construction = false
+supports_ordered_iteration = true
+supports_custom_order = false
+supports_predecessor = false
+supports_successor = false
+supports_rank = false
+supports_select_by_rank = false
+supports_reverse_iteration = false
+supports_prefix_queries = true
+supports_range_count = false
+supports_early_output = true
+supports_output_streaming = true
+supports_external_storage = false
+supports_batch_queries = false
+supports_repeated_queries = true
+supports_point_updates = true
+supports_range_scan = true
+supports_expiration = false
+supports_checkpoint_resume = false
+supports_bulk_build = false
+supports_batch_updates = false
+supports_range_updates = false
+supports_duplicate_keys = false
+supports_multiplicity = false
+supports_rollback = false
+supports_historical_queries = false
+supports_concurrent_reads = false
+supports_concurrent_writes = false
+supports_concurrent_read_write = false
+supports_query_filter = false
+
+[assessment]
+applications = [
+  "In-memory database indexes that mix point updates with ordered retrieval of nearby identifiers.",
+  "Dictionaries of paths or names where callers enumerate all descendants of a byte prefix.",
+  "Binary symbol tables with dense leading bytes and sparse branches deeper in the tree."
+]
+avoid = [
+  "Equality-only workloads where a compact hash table meets the latency budget.",
+  "Page-oriented storage or long sequential scans where packed B+ tree leaves reduce transfers.",
+  "Keys defined by an arbitrary comparator for which no suitable byte encoding is available."
+]
+strengths = [
+  "Traversal examines shared bytes once along a search path and can reject a miss before reading the entire query.",
+  "A sparse branch reserves four child slots while a dense branch can select any byte directly.",
+  "One index supports exact search and ordered scans without sorting the matches."
+]
+drawbacks = [
+  "Dependent pointer loads can serialize cache misses. Separate leaf records and prefix buffers add allocation overhead.",
+  "Switching layouts copies references and can cause latency spikes. Hysteresis retains some unused capacity.",
+  "A chain of successively longer stored prefixes still needs a branch at every stored endpoint."
+]
+implementation = "moderate"
+difficulty_reason = "Splitting and merging must preserve the distinction between compressed bytes, edge bytes and key endings. Four physical layouts must implement the same ordered child operations."
+failure_modes = [
+  "Treating zero as a terminator aliases distinct binary keys.",
+  "A stale Node48 slot mapping can return a different record after deletion.",
+  "Using a signed byte comparison can silently misorder scans across 7f and 80."
+]
+supersession = "unknown"
+selection_advice = "Benchmark with the actual encoded keys. Record prefix lengths, node counts by layout, allocated bytes per key and tail latency during mixed updates. Include the cost of encoding and consuming results."
+portability = "Use unsigned octets and explicit lengths. SIMD is optional. Reference sizes and alignment depend on the target."
+
+[[relations]]
+kind = "variant-of"
+target = "Fixed-fanout radix tree"
+reason = "A conventional 256-way byte trie can reserve 256 pointers at every branch. ART trades extra selection logic and occasional conversion for smaller sparse nodes."
+sources = ["art-paper"]
+
+[[relations]]
+kind = "alternative"
+target = "B+ tree"
+reason = "ART routes on bytes without comparing several separator keys per node. A B+ tree can pack adjacent records in linked leaves and tune nodes to storage pages."
+
+[[relations]]
+kind = "alternative"
+target = "Balanced binary search tree"
+reason = "Red-black trees support custom comparators and bound height by key count. ART bounds search depth by encoded length and avoids repeatedly comparing a long common prefix."
+
+[[relations]]
+kind = "alternative"
+target = "SwissTable"
+entry = "swiss-table"
+reason = "A flat SwissTable-style hash map often needs fewer dependent reads for point queries. ART also supports ordered iteration, prefix enumeration and range scans without a second index."
+
+[contract]
+inputs = "An initially empty map accepts finite byte strings and opaque, fixed-size value handles. Compare bytes as unsigned integers from 0 through 255. At the first difference the smaller byte wins. A proper prefix precedes its extensions. Equality requires equal lengths and bytes."
+outputs = "Lookup, insert and delete return absent or present(value), reporting the previous binding for updates. Ordered queries stream each matching (key, value) once in ascending order. Presence is independent of the value, even for a null handle."
+preconditions = ["Supply valid byte spans that remain stable during the call. Keep stored handles valid while bound.", "Serialize operations and finish or close a scan before mutating the map."]
+postconditions = ["Insert owns a copy of a new key and replaces any equal binding. Delete removes only the requested binding. Neither operation takes ownership of the referenced value object.", "Reads preserve all bindings. Returned key views remain valid until the next mutation or map destruction."]
+errors = ["Reject invalid spans as invalid-input and unrepresentable lengths or size arithmetic as size-overflow before changing the map.", "Report allocation-failure on exhaustion. Stage all fallible update work before committing so the old map remains intact on failure. A failed scan may already have delivered a sorted prefix of results and must signal failure."]
+edge_cases = ["An empty tree yields absent or an empty stream. The empty key is valid and sorts first. Zero and ff are ordinary data bytes.", "An empty query prefix selects every key. Equal or reversed range bounds yield an empty stream.", "A terminal can coexist with all 256 children. Store the child count in at least nine bits."]
+freedom = ["Choose allocator, node tagging, stack representation and scalar or equivalent SIMD selection.", "Compressed prefixes may use owned buffers or stable immutable slices with suitable lifetime management."]
+
+[method]
+state = """
+Start with an empty root link. A nonempty link refers to a record holding a complete immutable key and value handle, or to a branch. A record reached directly through a link is a leaf. Keep a sole record as a leaf regardless of the remaining suffix length.
+
+A branch header stores its kind, byte-child count c, compressed prefix P with explicit length, and an optional terminal record. P starts at the depth on entry, after the incoming edge. The terminal stores the binding ending immediately after P and never counts toward c. The payload is one of four layouts.
+
+Node4 and Node16 store c sorted, distinct unsigned labels in a fixed array and c corresponding links in a separate array of the same capacity. Scan active labels for equality. Shift both arrays together to insert or erase in order.
+Node48 stores a 256-byte directory D and 48 links. D[b] = 0 means absent. Otherwise use links[D[b]-1]. Allocate any vacant slot on insertion and clear both directory entry and slot on removal. Holes are valid.
+Node256 stores 256 links indexed by byte. An empty link denotes absence. Initialize all unused links and directory entries to empty. For ordered traversal of the two large layouts inspect labels 0 through 255, skipping absent entries.
+"""
+steps = """
+1. Search. Start at depth d = 0. An empty link misses. At a leaf compare its full key with the query, including length. At a branch compare P with the query from d, stopping at the first difference or exhaustion. A short query or mismatch before the end of P misses. Advance d by |P|. If the key ends, use the terminal or report absence. Otherwise take the edge labeled by key[d], increment d and repeat. Retain the incoming link, including the root link, for replacement during updates.
+
+2. Insert or replace. Follow search until one of the following events. Return the old handle on replacement and absent on creation.
+  a. At an empty link install a new leaf. At an equal record update only its handle.
+  b. At an unequal leaf compute the longest common prefix of the two suffixes beginning at d. Replace the leaf link with a Node4 holding that prefix. For each key ending there install its record as terminal. For each continuing key attach its record under its next byte. Leave all later bytes implicit in the record.
+  c. If only j < |P| bytes match at a branch, make a Node4 with prefix P[0:j]. Its edge P[j] leads to the old branch with prefix P[j+1:] and unchanged terminal and children. Attach the new record as a terminal if the key ends at d+j, otherwise as a leaf under key[d+j].
+  d. After matching all of P, install or replace the terminal if the key ends. For a missing byte edge add a leaf, growing first if necessary. For an existing edge continue as in search.
+
+3. Resize. Before adding child 5, 17 or 49 convert Node4 to Node16, Node16 to Node48 or Node48 to Node256 respectively. After a byte removal shrink Node256 at c = 37, Node48 at c = 12 and Node16 at c = 3 to the next smaller layout. These gaps prevent repeated conversions when one label toggles. Rebuild from live (label, link) pairs in unsigned order, retaining the prefix and terminal. Publish through the incoming link. Retire only superseded storage.
+
+4. Delete. Find an exact record or return absent unchanged. Save its handle. Clear a sole root leaf, remove the corresponding byte edge to a leaf, or clear the matching terminal. Normalize the affected branch. If only the terminal remains, replace the branch with that record. If only one byte edge b remains without a terminal, replace the branch by its child. A leaf already holds the full key. For a branch child Q, set its prefix to P followed by b followed by Q's old prefix. Otherwise apply step 3 if needed. A replacement by a nonempty link leaves the parent's child count unchanged. Release removed storage and return the saved handle.
+
+5. Iterate. Walk depth first using frames that remember the next unvisited label. Emit a leaf directly. At a branch emit its terminal first if present, then walk each live child in increasing label order. Pop exhausted frames. An empty link emits nothing.
+
+6. Prefix query. Follow step 1 with the requested prefix as the query. If all query bytes have matched, including when they end inside P, walk the entire current subtree by step 5. A differing byte or missing edge yields nothing. At a leaf test that its full key starts with the query before emitting. This operation enumerates extensions of the query.
+
+7. Range [lo, hi). Return immediately if lo >= hi. Seek the first key >= lo by descending as in search while retaining the later siblings on the iteration stack. If lo ends during or just after a matching P, take the first record of this subtree. At a differing byte take the first record of this subtree if P's byte is larger, otherwise skip the subtree. If lo continues after P, skip the terminal and all labels less than the next byte of lo. Descend on equality or take the first record under the next larger label. At a leaf accept only a key >= lo. Whenever a subtree is skipped or exhausted resume at the next pending sibling, taking its first record, or finish if none remains. Obtain first records by terminal-first descent. Continue the same iterator, testing every candidate before emission and stopping at the first key >= hi.
+"""
+correctness = """
+Every split partitions records at their first differing byte or endpoint. The shared path remains unchanged and every continuation has exactly one outgoing label. Resizing preserves this partition. Deletion joins a unary path by restoring its separating byte, so the remaining records still reconstruct the same keys. Each descent consumes an edge byte or stops. A full leaf comparison resolves any unexpanded suffix.
+
+All keys under a smaller label precede those under a larger label, and an endpoint precedes every extension. This proves ordered iteration by induction on subtree height. Matching a prefix fixes exactly one contiguous subtree or a single verified leaf. The lower-bound descent skips only keys strictly below lo and saves every larger sibling in traversal order. The upper test therefore excludes exactly the remaining out-of-range suffix. Each frame advances through finitely many labels.
+"""
+pitfalls = [
+  "Check remaining length before reading a byte. A query ending inside a compressed path succeeds for prefix enumeration and fails for exact lookup.",
+  "Keep the old prefix alive while building a split or merge. A view into a deleted key can invalidate other searches.",
+  "Never enumerate Node48 by physical slot. Slot allocation need not follow label order.",
+  "Use an explicit stack for untrusted lengths. A set containing every prefix of one string defeats recursive depth assumptions."
+]
+optimizations = [
+  "For Node16 broadcast the search byte to 16 lanes, compare for equality and intersect the result mask with the low c active bits in label order. Test for a nonzero mask before counting trailing zeros. Initialize all lanes, use a safe full-width load and retain a scalar fallback. Verify lane order on each target.",
+  "Store short prefixes inline and share longer immutable slices. This can avoid an extra load for short paths but enlarges every header and requires lifetime tracking.",
+  "Use per-layout pools to improve locality. Account for retained empty slabs when reporting memory. A bitmap of live labels can accelerate Node48 scans at the cost of another update invariant."
+]
+implementation_notes = [
+  "With eight-byte links, raw payload capacities are 36, 144, 640 and 2048 bytes respectively, before the header, alignment, allocator, records and key storage. A separate terminal link adds eight header bytes even when empty. At 64 bytes per cache line the Node256 payload alone spans 32 lines if aligned. A point lookup touches only the selected slot, while a full label scan inspects all slots.",
+  "Encode fixed-width unsigned integers most significant byte first. For signed two's-complement integers of one width flip the top bit before big-endian serialization. Signed 16-bit values -32768, -1, 0 and 32767 become 0000, 7fff, 8000 and ffff. Mixing widths without a length scheme can reverse order.",
+  "For fixed-width IEEE 754 binary32 or binary64 numeric order, reject NaNs and canonicalize both zeros to positive zero. Reinterpret as unsigned bits. Complement every bit for negative values, otherwise toggle the sign bit. Serialize big-endian. This reverses negative magnitude order and puts nonnegative values after negatives. Include infinities. Choose a separate documented encoding if distinct zeros or NaN ordering is required.",
+  "For a variable-length tuple component, one order-preserving framing replaces each 00 by 00 ff and appends 00 00. This makes a shorter component sort before every extension. Raw standalone byte keys require no escaping."
+]
+example = """
+Insert hex 6162 and 616200. Their branch has P = 6162, a terminal for 6162 and edge 00 to a leaf. Insert 6163. The new root has P = 61 and edges 62 and 63. The old branch now has an empty prefix. Delete 6163. The root collapses and restores 6162 as the compressed prefix. Delete 6162 and the remaining leaf 616200 becomes the root.
+"""
+
+[[invariants]]
+id = "paths"
+statement = "The concatenation of compressed prefixes and edge bytes equals a terminal's key and is a prefix of every leaf key below that path. Each stored key has exactly one record."
+when = "Initially and after each successful or failed update."
+
+[[invariants]]
+id = "layout"
+statement = "Every branch has c distinct live labels and at least two alternatives counting the terminal. Stable child counts are 1–4, 4–16, 13–48 and 38–256 respectively. Each live Node48 directory entry denotes a distinct occupied slot and every occupied slot has one entry."
+when = "At operation boundaries."
+
+[[invariants]]
+id = "order"
+statement = "After the terminal, child subtrees form disjoint ascending intervals in unsigned label order. Pending iterator frames retain the unvisited suffix of eligible children."
+when = "At each traversal step."
+
+[[operations]]
+id = "lookup"
+behavior = "Return the exact binding or absent using step 1."
+invariants = ["paths", "layout"]
+
+[[operations]]
+id = "insert"
+behavior = "Create or replace one binding and return its prior state using steps 1–3."
+invariants = ["paths", "layout"]
+
+[[operations]]
+id = "delete"
+behavior = "Remove an exact binding if present and return its prior state using steps 1, 3 and 4."
+invariants = ["paths", "layout"]
+
+[[operations]]
+id = "iterate"
+behavior = "Stream all bindings in key order using step 5."
+invariants = ["paths", "layout", "order"]
+
+[[operations]]
+id = "prefix"
+behavior = "Stream all keys and values whose key begins with the supplied bytes using step 6."
+invariants = ["paths", "order"]
+
+[[operations]]
+id = "range"
+behavior = "Stream bindings in the half-open interval using step 7."
+invariants = ["paths", "order"]
+
+[complexity]
+symbols = [
+  "n = number of bindings before the operation",
+  "S = total bytes in stored keys",
+  "m = length in bytes of the point key or prefix query",
+  "L = maximum stored key length, zero for an empty tree",
+  "h = maximum number of branches on a root-to-record path",
+  "a, b = byte lengths of lo and hi respectively",
+  "r = number of records emitted"
+]
+model = "Byte comparisons and copies cost one unit each. Fixed radix 256, constant-time link access, allocation bookkeeping and handle emission. The baseline copies compressed prefixes on splits and merges. Streams expose key views. Copying results adds the total emitted byte length."
+space = "Resident O(1 + n + S). Peak including an update and traversal workspace is O(1 + n + S + m + h), taking m as zero for scans without a prefix. Excludes caller buffers, value objects, allocator retention and materialized output."
+reason = "Each branch has at least two alternatives so there are at most n-1 branches for n > 0. Charge each prefix to the corresponding byte positions of a descendant key. Those positions are disjoint along its path. Search compares at most m query bytes plus a final key check. A split or merge can copy an additional long prefix. Complete subtree traversal visits linearly many nodes in its output size, with at most two boundary paths for a range. Each upper-bound comparison can inspect up to min(b,L) bytes."
+
+[[costs]]
+operation = "lookup"
+worst = "O(1 + m)"
+typical = "A miss near the root needs few probes. A hit verifies the complete key or its terminal path."
+auxiliary = "O(1)"
+
+[[costs]]
+operation = "insert"
+worst = "O(1 + m + L)"
+typical = "With short compressed prefixes, key copying and traversal cost O(1 + m). A split near the start of a long stored prefix can copy its entire tail."
+auxiliary = "O(1 + m + L) including staged replacement storage."
+
+[[costs]]
+operation = "delete"
+worst = "O(1 + m + L)"
+typical = "Usually O(1 + m) when the surviving child has a short prefix. Deleting a short terminal can force a long merge."
+auxiliary = "O(1 + L) with the incoming link retained."
+
+[[costs]]
+operation = "iterate"
+worst = "Theta(1 + n)"
+typical = "Every record is visited once. Sparse large layouts increase the label inspections per result."
+auxiliary = "O(1 + h)"
+
+[[costs]]
+operation = "prefix"
+worst = "O(1 + m + r)"
+typical = "A selective prefix pays mostly for descent. A common prefix pays mostly for walking its subtree."
+auxiliary = "O(1 + h)"
+
+[[costs]]
+operation = "range"
+worst = "O(1 + a + b + h + (r + 1) * (1 + min(b,L)))"
+typical = "For fixed-width keys the seek and boundary paths plus streaming cost O(1 + a + b + h + r). Long shared prefixes can make repeated upper-bound checks expensive."
+auxiliary = "O(1 + h)"
+
+[[performance]]
+id = "random-hits"
+operation = "lookup"
+basis = "judgment"
+workload = "Ten million distinct uniform 16-byte keys, random successful lookups only, warm root and working set larger than last-level cache."
+environment = "Single CPU core, 64-bit links, DRAM, separate leaves."
+expectation = "Dense upper levels select bytes directly. Later links and the final key check can each wait on a cold cache line, limiting single-query throughput."
+bottlenecks = ["Dependent cache misses", "Leaf key locality"]
+sensitivity = "A small hot set improves reuse. A miss on an absent edge avoids fetching the leaf."
+comparison = "A flat hash table with inline keys may win on these point hits by checking fewer scattered locations."
+evidence = "The address of each child becomes known only after the preceding link load."
+limitations = "No timings. Prefetching, hash quality and key placement can change the comparison."
+
+[[performance]]
+id = "shared-paths"
+operation = "lookup"
+basis = "judgment"
+workload = "One million 128-byte paths sharing 96 leading bytes, half hits and half misses differing in the first eight bytes, hot common prefix."
+environment = "One CPU thread, DRAM, full prefix comparison with early exit."
+expectation = "Early misses finish in the shared prefix buffer. Hits read the shared run sequentially before following links and may reread it at a leaf."
+bottlenecks = ["Prefix comparison bandwidth", "Cold leaf reads"]
+sensitivity = "Moving mismatches to the last byte removes the early exit advantage."
+comparison = "An ordinary red-black tree with bytewise comparators can rescan the common run at each visited node."
+evidence = "One compressed run replaces a sequence of single-byte descents."
+limitations = "A comparator that caches common prefix lengths changes the baseline."
+
+[[performance]]
+id = "grow"
+operation = "insert"
+basis = "analytical"
+workload = "Insert a 49th distinct one-byte key into a Node48 root containing 48 one-byte keys, with no other activity."
+environment = "One thread, eight-byte links, aligned payloads, 64-byte cache lines, fresh explicitly initialized Node256."
+expectation = "During conversion the two child payloads coexist for 640 + 2048 = 2688 bytes. Initializing the new array touches 32 cache lines, producing a larger write burst than an ordinary insertion."
+bottlenecks = ["Allocation", "Pointer array initialization"]
+sensitivity = "With dense sequential keys the cost is spread over many additions. Scattered growth at many parents can increase peak memory."
+comparison = "A fixed Node256 root already reserves 2048 payload bytes and needs only a slot update for this insertion."
+evidence = "Node48 uses 256 + 48 × 8 bytes. Node256 uses 256 × 8 bytes. Dividing 2048 by 64 gives 32 lines."
+limitations = "Counts exclude headers, leaf storage and allocator overhead. Lines touched do not predict DRAM traffic."
+
+[[performance]]
+id = "churn"
+operation = "delete"
+basis = "analytical"
+workload = "Start with 49 one-byte keys in Node256. Delete and reinsert the same key 1000 times."
+environment = "Single thread, DRAM, warm root, immediate resize policy as comparison."
+expectation = "Child count alternates between 48 and 49. No layout conversion occurs. The root retains 1408 more payload bytes at 48 children than Node48 with eight-byte links."
+bottlenecks = ["Leaf reclamation", "Retained sparse capacity"]
+sensitivity = "A deeper deletion burst reaching 37 children triggers a shrink and changes the tradeoff."
+comparison = "Shrinking immediately at 48 and growing at 49 would cause 2000 conversions."
+evidence = "Each of 1000 cycles crosses the immediate boundary twice and never reaches 37. The payload difference is 2048 minus 640."
+limitations = "Counts describe this trace only and exclude allocator behavior."
+
+[[performance]]
+id = "full-walk"
+operation = "iterate"
+basis = "judgment"
+workload = "Scan all ten million randomly inserted eight-byte keys once, consuming handles in order without copying keys."
+environment = "Single CPU thread, DRAM, fragmented leaf allocations, cold start."
+expectation = "Traversal reaches every leaf. Logically adjacent keys can reside on unrelated pages, limiting prefetch and increasing address translation costs."
+bottlenecks = ["Leaf locality", "Directory scans"]
+sensitivity = "Packing records in key order improves locality. Reading large values can dominate index costs."
+comparison = "A B+ tree with linked packed leaves can stream more consecutive entries per cache line."
+evidence = "The iterator follows individual links while packed leaves expose runs of contiguous entries."
+limitations = "Neither layout guarantees physical adjacency after sustained churn."
+
+[[performance]]
+id = "selective-prefix"
+operation = "prefix"
+basis = "judgment"
+workload = "One million path keys grouped into 10000 equal tenant prefixes, repeated queries for one tenant returning 100 handles."
+environment = "Single core, in-memory index, warm tenant subtree, scalar selection."
+expectation = "One descent locates all 100 results. Once the query ends inside a compressed path the walk needs no further prefix comparisons."
+bottlenecks = ["Subtree locality", "Result delivery"]
+sensitivity = "Shorter prefixes spanning many tenants increase enumeration cost. Rotating through cold tenants reduces cache reuse."
+comparison = "A hash table indexed only by whole paths must inspect every key to find the same extensions."
+evidence = "All extensions occupy one subtree, while whole-key hashing disperses them."
+limitations = "Assumes no auxiliary prefix index and no expensive result processing."
+
+[[performance]]
+id = "narrow-range"
+operation = "range"
+basis = "judgment"
+workload = "Ten million consecutive big-endian 64-bit identifiers, random half-open windows of 32 records, read-only."
+environment = "Single thread, DRAM, hot upper levels, eight-byte keys and handle output."
+expectation = "A seek bypasses earlier identifiers. Most windows stay in one dense final branch, so successive slot reads are local even if leaf reads are scattered."
+bottlenecks = ["Lower-bound descent", "Leaf loads", "Repeated upper-bound checks"]
+sensitivity = "Wider windows amortize the seek. Long text keys sharing a prefix with the upper bound increase comparison work per result."
+comparison = "A B+ tree also seeks once and can scan packed leaf entries without following a link per record."
+evidence = "Consecutive encoded identifiers share their first seven bytes within each aligned group of 256."
+limitations = "The locality argument depends on the dense distribution and order-preserving encoding."
+
+[[checks]]
+id = "fixtures"
+operations = ["lookup", "insert", "delete", "iterate", "prefix", "range"]
+kind = "example"
+procedure = "Start each case empty. Decode keys and bounds as hexadecimal byte pairs, including the empty string. Insert each initial [key,value] pair in order. Invoke the named operation with args. Encode absence as [] and presence as [value]. Encode streams as arrays of [hex key,value]."
+acceptance = "The returned JSON value equals expected, including order and presence tags."
+cases = ["replace-null", "missing-short", "remove-terminal", "binary-order", "inside-path", "upper-exclusive", "all-ff", "reverse"]
+
+[[cases]]
+id = "replace-null"
+operation = "insert"
+input = '{"initial":[["",null]],"args":["",2]}'
+expected = '[null]'
+
+[[cases]]
+id = "missing-short"
+operation = "lookup"
+input = '{"initial":[["616200",1],["6162ff",2]],"args":["61"]}'
+expected = '[]'
+
+[[cases]]
+id = "remove-terminal"
+operation = "delete"
+input = '{"initial":[["61",1],["6100",2]],"args":["61"]}'
+expected = '[1]'
+
+[[cases]]
+id = "binary-order"
+operation = "iterate"
+input = '{"initial":[["ff",5],["00ff",2],["",0],["80",4],["00",1],["7f",3]],"args":[]}'
+expected = '[["",0],["00",1],["00ff",2],["7f",3],["80",4],["ff",5]]'
+
+[[cases]]
+id = "inside-path"
+operation = "prefix"
+input = '{"initial":[["6162ff",2],["616200",1]],"args":["61"]}'
+expected = '[["616200",1],["6162ff",2]]'
+
+[[cases]]
+id = "upper-exclusive"
+operation = "range"
+input = '{"initial":[["61",1],["6100",2],["61ff",3],["62",4]],"args":["6101","62"]}'
+expected = '[["61ff",3]]'
+
+[[cases]]
+id = "all-ff"
+operation = "prefix"
+input = '{"initial":[["ff00",2],["ff",1],["feff",0]],"args":["ff"]}'
+expected = '[["ff",1],["ff00",2]]'
+
+[[cases]]
+id = "reverse"
+operation = "range"
+input = '{"initial":[["00",1]],"args":["ff","00"]}'
+expected = '[]'
+
+[[checks]]
+id = "resize-cycle"
+operations = ["insert", "delete", "lookup", "iterate"]
+kind = "property"
+invariants = ["paths", "layout", "order"]
+procedure = "Insert an empty key with value 256. For i from 0 through 255 insert the single byte (73*i) mod 256 with its byte value. Delete in reverse order. After each update inspect the root, probe all 257 keys and compare iteration with sorted live pairs. Repeat with scalar and any available SIMD selector."
+acceptance = "With one child and terminal the root is Node4. Growth occurs at 5, 17 and 49 and shrinkage at 37, 12 and 3. The terminal survives as a root leaf at zero children. Every probe and iteration agrees, including byte zero and count 256."
+
+[[checks]]
+id = "ordered-oracle"
+operations = ["lookup", "insert", "delete", "iterate", "prefix", "range"]
+kind = "differential"
+invariants = ["paths", "layout", "order"]
+procedure = "Generate all strings of length 0 through 3 over bytes 00, 80 and ff. Start empty. Insert in descending order with insertion index as value, replace in ascending order with null, then delete in ascending order twice. After each update compare with a sorted vector using every generated string for lookup and prefix, and all ordered pairs for range. Include full iteration. Repeat the worked example and probe every prefix of each example key."
+acceptance = "Every prior binding and every result agrees with the vector filtered by equality, starts-with or lo <= key < hi. No duplicate keys or stale bindings remain."
+
+[[checks]]
+id = "allocation"
+operations = ["insert", "delete"]
+kind = "recovery"
+procedure = "Replay the worked example and resize cycle. For each update repeat from its pre-state, forcing each required allocation in turn to fail. Disable injection before observing the map."
+acceptance = "Each unrecovered failure reports allocation-failure. Iteration and lookups match the pre-state and all temporary storage is released. A subsequent retry succeeds."
+
+[[sources]]
+id = "art-paper"
+kind = "paper"
+title = "The Adaptive Radix Tree: ARTful Indexing for Main-Memory Databases"
+authors = ["Viktor Leis", "Alfons Kemper", "Thomas Neumann"]
+year = 2013
+locator = "https://db.in.tum.de/~leis/papers/ART.pdf"
+note = "Original ART layouts, child selection, lazy expansion, path compression and key transformations. The performance scenarios here are predictions and layout calculations for this entry."

@@ -8,6 +8,7 @@
   },
   "packageManager": "pnpm@12.29.0",
   "scripts": {
+    "migrate:1.3": "node scripts/migrate-format-1.3.mjs",
     "validate": "node validator/cli.js validate .",
     "test": "node --test"
   },

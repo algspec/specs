@@ -194,12 +194,19 @@ function parseRecord(root, fileName, relativePath, releases, findings, forPublic
           "A release with a withdrawal notice cannot be recommended.",
         );
       }
-      if (release.identity.status !== "reviewed" && release.identity.status !== "reproduced") {
+      const eligible =
+        release.identity.format === "1.3"
+          ? release.identity.status === "published"
+          : release.identity.status === "reviewed" ||
+            release.identity.status === "reproduced";
+      if (!eligible) {
         findings.publication(
           "ineligible-recommendation",
           relativePath,
           "recommended_version",
-          "Only reviewed or reproduced releases are eligible for recommendation.",
+          release.identity.format === "1.3"
+            ? "Only published format 1.3 releases are eligible for recommendation."
+            : "Only reviewed or reproduced releases are eligible for recommendation.",
           release.identity.status,
         );
       }

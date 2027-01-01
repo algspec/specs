@@ -1,0 +1,787 @@
+[spec]
+format = "1.3"
+format_url = "https://algspec.org/formats/1.3/"
+id = "roaring-bitmaps"
+version = "1.0.2"
+canonical_url = "https://algspec.org/specs/roaring-bitmaps-1.0.2.toml"
+title = "Roaring bitmaps"
+summary = "Store and search unsigned integer sets by choosing a sorted array, a dense bitmap or a list of runs for each block of 65,536 possible values. Combine sets one block at a time without decompressing the entire collection."
+status = "published"
+independent_ai_review = ""
+human_review = ""
+language = "en"
+updated = "2026-12-31"
+change = "Migrated to Algorithm Specification 1.3. Updated publication status and added independent AI and human review date fields. No changes to algorithm behavior."
+authors = ["AlgSpec contributors"]
+license = "CC0-1.0"
+origin = "Run-enabled Roaring based on the Roaring papers and portable format. This entry fixes a deterministic payload-size policy for completed updates. Libraries may defer run optimization. The optional 64-bit mapping is described separately."
+
+[classification]
+kind = "data-structure"
+domains = ["databases", "information-retrieval", "analytics", "games", "scientific-computing"]
+tasks = ["membership", "set-algebra", "bitmap-indexing", "ordered-iteration"]
+techniques = ["partitioning", "bit-packing", "run-length-encoding", "population-count"]
+inputs = ["unsigned-integer", "integer-set"]
+access = ["in-memory", "random-access", "sequential"]
+execution = ["serial"]
+properties = ["deterministic", "exact", "mutable", "incremental"]
+aliases = ["Roaring", "Roaring bitmap", "Roaring compressed bitset"]
+tags = ["inverted-index", "posting-lists", "compressed-bitmap", "simd"]
+resources = ["memory", "bandwidth", "cpu", "storage"]
+maturity = "established"
+
+[discovery]
+problems = ["Store and query large sets of unsigned integers with compression", "Intersect sorted posting lists or database filters quickly", "Combine integer sets using union, intersection and difference"]
+search_terms = ["compressed bitmap", "integer set compression", "posting list intersection", "bitmap index container", "roaring bitmap format"]
+common_applications = ["Inverted indexes and search posting lists", "Database column and predicate filters", "Analytics cohort and unique user sets", "Game entity and grid cell collections"]
+
+[capabilities]
+supports_insertion = true
+supports_deletion = true
+supports_incremental_construction = false
+supports_ordered_iteration = true
+supports_custom_order = false
+supports_predecessor = false
+supports_successor = false
+supports_rank = false
+supports_select_by_rank = false
+supports_reverse_iteration = false
+supports_range_count = false
+supports_external_storage = false
+supports_batch_queries = false
+supports_repeated_queries = true
+supports_point_updates = true
+supports_range_scan = false
+supports_expiration = false
+supports_range_updates = false
+supports_duplicate_keys = false
+supports_multiplicity = false
+supports_rollback = false
+supports_historical_queries = false
+supports_concurrent_reads = false
+supports_concurrent_writes = false
+supports_concurrent_read_write = false
+supports_union = true
+supports_intersection = true
+supports_difference = true
+supports_symmetric_difference = true
+supports_intersection_count = false
+supports_disjointness_test = false
+
+[assessment]
+applications = ["Intersect document postings or database filters when some ID ranges are dense and others are sparse.", "Combine entity groups in a game or selected cells in a scientific grid. Consecutive IDs compress well as runs.", "Count unique users or events across overlapping cohorts while retaining exact integer identities."]
+avoid = ["A flat bitset is often preferable for a small dense universe with frequent random probes.", "A sorted vector can be smaller for a few isolated values spread across many blocks.", "Consider a hash set for update-heavy workloads that rarely iterate in order or combine sets."]
+strengths = ["Individual blocks adapt independently.", "Many operations work directly on compressed inputs.", "Iteration is ordered without a final sort."]
+drawbacks = ["Each occupied block requires a directory entry.", "Container conversions can dominate alternating updates at a size threshold.", "Uniformly dense irregular data can cost slightly more than an uncompressed bitset."]
+implementation = "moderate"
+difficulty_reason = "The main risks are conversion boundaries, ordered difference across mixed container types and keeping local and global cardinalities synchronized."
+failure_modes = ["A 16-bit count wraps for a full block.", "Signed comparisons misorder the upper half of the key space.", "Ignoring a run endpoint or a carry between words gives inconsistent iteration and counts."]
+supersession = "unknown"
+selection_advice = "Measure occupied blocks, cardinality per block and maximal runs per block. Global density alone cannot predict compression. Benchmark the actual mix of probes, updates and set algebra."
+
+[[relations]]
+kind = "alternative"
+target = "Flat bitset"
+reason = "Direct indexing and regular word scans are attractive for dense bounded universes. Roaring skips empty blocks and compresses long runs."
+
+[[relations]]
+kind = "alternative"
+target = "Sorted integer array"
+reason = "A single array avoids block metadata and supports merge operations. Inserting a small key can shift most of the collection."
+
+[[relations]]
+kind = "alternative"
+target = "Bloom filter"
+entry = "bloom-filter"
+reason = "A Bloom filter uses less memory for very large key sets but allows false positives and cannot enumerate exact members. Roaring stores exact integers and supports set algebra."
+
+[contract]
+inputs = "Initially empty mutable sets of unsigned integers from 0 through 4294967295. Point operations take one integer. Binary operations take two sets A and B in that order. Iterate and cardinality take one set."
+outputs = "Contains returns a boolean. Insert and delete return true exactly when the set changes. Cardinality returns the exact nonnegative count. Iterate emits each member once in strictly increasing unsigned order. Binary operations return independent mutable sets."
+preconditions = ["Use initialized sets and serialize access. Do not mutate a set during its iteration."]
+postconditions = ["Insert and delete affect only the specified member. Duplicate insertions and absent deletions are no-ops.", "Read operations and binary operations preserve their inputs. No later mutation of a result can affect an operand.", "The global count equals the sum of local counts. No empty container remains after a completed operation."]
+errors = ["Reject a noninteger or out-of-range point argument with invalid-value before mutation. Do not truncate or wrap.", "On allocation or storage-size failure report resource-unavailable, retain both inputs and discard any partial result. Stage changed containers before committing."]
+edge_cases = ["An empty set has count zero and emits no members. A full set has count 4294967296.", "Operands may alias. Union and intersection with self reproduce the set. Difference and symmetric difference with self are empty.", "Values 65535 and 65536 are consecutive but belong to different blocks. A run cannot cross a block boundary."]
+freedom = ["Choose physical allocation, search kernels and copy-on-write sharing if behavior and final logical container choices are preserved. Temporary representations may differ during a single operation."]
+
+[method]
+state = """
+Use a sorted directory of distinct 16-bit keys h. Split x into h=x>>16
+and v=x AND 65535. Each entry contains the exact local cardinality c, the
+number r of maximal runs, a type and a payload. Keep c and r in at least
+32 bits and global count N in at least 64 bits. Initialize N=0.
+
+A (array) stores c distinct increasing uint16 values.
+B (bitmap) stores 1024 unsigned 64-bit words. Value v has mask
+1u64 << (v mod 64) in word floor(v/64), least significant bit first.
+R (runs) stores sorted maximal inclusive intervals [lo,hi] as uint16
+pairs. They never overlap or touch. Use widened arithmetic for hi+1.
+"""
+steps = """
+NORMALIZE(block)
+    Drop the entry if c=0.
+    Choose A when c <= 4096, otherwise B.
+    Override with R exactly when 2+4*r < min(2*c,8192).
+    Convert only if the chosen type differs from the current type.
+
+These costs count portable payload bytes, excluding directory metadata.
+At 4096 irregular values the 8192-byte tie goes to A. A run tie also
+favors the non-run representation. A full block is one run, six bytes.
+
+CONVERT
+    A to B: clear all words and set the indicated bits.
+    A to R: group successive values differing by one.
+    B to A: scan words in order. While w != 0, emit 64*i+ctz(w)
+        for word i, then set w = w AND (w-1).
+    B to R: scan set positions in order and coalesce across word edges.
+    R to A: enumerate each inclusive interval using a widened cursor.
+    R to B: clear words, set masked first and last words of each run
+        and fill intervening words with ones. For one word intersect
+        both endpoint masks. Never shift by the word width.
+
+POINT OPERATIONS
+    Binary-search the directory for h. A missing block means absent.
+    In A use lower_bound(v). In B test the indicated bit. In R find
+    the last run starting at or before v, then check its end.
+    For an ineffective update return false. For an insertion into a
+    missing block start an empty A. Before the edit let p and q be the
+    old membership indicators for v-1 and v+1 in this block only.
+    Out-of-block neighbors contribute zero. Let delta be +1 for insert
+    or -1 for delete. Set r = r + delta*(1-p-q).
+    A: splice v into its sorted position or erase that position.
+    B: OR with its mask to insert or AND with the complemented mask to erase.
+    R: insert a singleton, extend one neighbor or join two runs. On erase
+       drop a singleton, shorten an endpoint or split an interior run.
+    Update c and N by delta exactly once. Normalize and commit. Return true.
+
+ITERATE AND COUNT
+    Walk keys in order. Enumerate A directly, B by set-bit extraction
+    and R by increasing inclusive cursors. Emit (uint32(h)<<16) OR v.
+    Return N for cardinality.
+
+BINARY OPERATIONS
+    Merge the two sorted directories with two cursors. A missing key
+    represents the empty block. Copy left-only blocks for union,
+    difference and symmetric difference. Copy right-only blocks for
+    union and symmetric difference. Skip all other unmatched blocks.
+    For a shared key evaluate the selected predicate on membership bits
+    a,b: union a OR b, intersection a AND b, difference a AND NOT b,
+    symmetric difference a XOR b. Use the kernels below. Preserve operand
+    order even when choosing which input to scan. Normalize each output,
+    append nonempty entries and accumulate their counts into a fresh N.
+
+    A/A: merge sorted values. At each least remaining value determine
+    which inputs contain it, apply the predicate and advance every match.
+    B/B: combine corresponding words with the indicated bitwise operator.
+    R/R: sweep starts and widened end+1 events in order. Emit the span
+    before each event if the current predicate holds. Apply all events
+    at a common coordinate together. Coalesce touching output spans.
+    A/R or R/A: treat each array value as a singleton interval and use
+    the same event sweep. For intersection, a forward run cursor suffices.
+    A/B or B/A: for intersection and A minus B filter array values by
+    bit tests. For union, XOR or B minus A copy B and respectively set,
+    toggle or clear each array bit.
+    R/B or B/R: stream a word mask for each of the 1024 words from the
+    overlapping runs using endpoint masks and a forward cursor. Combine
+    with the bitmap word in original operand order, including R minus B.
+
+    For an array result count emissions and gaps. For runs sum hi-lo+1
+    and count intervals. For bitmap words sum popcount(w). To count runs,
+    start carry=0, add popcount(w AND NOT ((w<<1) OR carry)) per word
+    and set carry=w>>63. Keep all bitwise results within 64 bits.
+"""
+correctness = """
+The high and low halves uniquely identify each member. Different keys
+represent disjoint ordered ranges, so local counts add and ordered local
+iteration yields global order. Inserting a bit starts one run, extends one,
+or joins two according to its neighbors. Deletion reverses those changes.
+Conversion enumerates the same positions in a new encoding. The directory
+merge handles each key once. Each kernel implements the same two-input
+predicate at every local position, including the cases with a missing
+operand. The carry excludes runs continuing from the previous word.
+All scans advance bounded cursors or remove a set bit on every iteration.
+"""
+pitfalls = ["Handle 65536 as an exclusive run endpoint in a wider type.", "Never call count-trailing-zeros on a zero word unless explicitly defined.", "Mask complements to the intended word width and preserve the operand order of difference.", "Run counts must include continuity across words but never across containers."]
+optimizations = ["Use hardware population count where available. Vectorize B/B logic and use vector population counts or a reduction with sufficiently wide accumulators.", "For sorted arrays, compare batches with SIMD and compact matching lanes. Use unsigned comparisons and a scalar tail. Galloping search can help skewed intersections.", "For cardinality-only queries reduce counts without building output. For sorted bulk input build a block once and normalize at its end."]
+implementation_notes = [
+  "Portable 32-bit serialization uses little-endian fields. With no runs write uint32 cookie 12346 then uint32 block count K. Otherwise write uint32 (12347 OR ((K-1)<<16)), then ceil(K/8) bytes of run flags in directory order, least significant bit first. Empty sets use the no-run form.",
+  "Write each key and c-1 as uint16. Write uint32 byte offsets from the stream start for every block if the no-run cookie is used or K >= 4. Then write payloads in order. Non-run c <= 4096 selects A, otherwise B. Encode R as uint16 run count followed by uint16 pairs (lo,hi-lo). In-memory inclusive ends are different from encoded lengths.",
+  "Validate cookies, K <= 65536, input bounds, offsets, increasing keys, array uniqueness, run endpoints and actual counts before accepting external bytes. Recompute N and r. Normalize decoded blocks without assuming other writers choose the same run policy. Use the portable specification for interchange.",
+  "Optional unsigned 64-bit extension: use an ordered map from the upper 32 bits to nonempty 32-bit Roaring sets of the lower 32 bits. Merge outer keys before applying the same inner operations. Reconstruct using widened shifts. A full domain has 2^64 members, so use a wider total or an explicit full-domain representation.",
+  "For the portable unsigned 64-bit map layout, write a little-endian uint64 bucket count, then ascending uint32 high keys each followed by one portable 32-bit bitmap. Agree on the variant with readers. Signed ordering and alternative tree formats differ."
+]
+example = "Insert 65533, 65534, 65535 and 65536. Key 0 has three values, so A ties a single run at six bytes. Key 1 holds low value 0. Inserting 65532 makes key 0 a six-byte run instead of an eight-byte array. Deleting 65534 splits it into two runs, so it returns to A. N is now four."
+
+[[invariants]]
+id = "directory"
+statement = "Keys are unique and increasing. Each names a nonempty subset of its own 65536-value block."
+when = "At every public operation boundary."
+
+[[invariants]]
+id = "encoding"
+statement = "Every container decodes to exactly its local members and has the representation chosen by NORMALIZE. Runs are maximal."
+when = "After each committed operation."
+
+[[invariants]]
+id = "counts"
+statement = "Local c equals the number of represented values, r counts maximal intervals, and N is the sum of c over all entries."
+when = "At every public operation boundary."
+
+[[operations]]
+id = "contains"
+behavior = "Return whether x belongs to the set."
+invariants = ["directory", "encoding", "counts"]
+
+[[operations]]
+id = "insert"
+behavior = "Add x and report whether it was absent."
+invariants = ["directory", "encoding", "counts"]
+
+[[operations]]
+id = "delete"
+behavior = "Remove x and report whether it was present."
+invariants = ["directory", "encoding", "counts"]
+
+[[operations]]
+id = "cardinality"
+behavior = "Read the maintained global count."
+invariants = ["directory", "encoding", "counts"]
+
+[[operations]]
+id = "iterate"
+behavior = "Emit every member in unsigned ascending order."
+invariants = ["directory", "encoding", "counts"]
+
+[[operations]]
+id = "union"
+behavior = "Return members present in either or both operands."
+invariants = ["directory", "encoding", "counts"]
+
+[[operations]]
+id = "intersection"
+behavior = "Return members present in both operands."
+invariants = ["directory", "encoding", "counts"]
+
+[[operations]]
+id = "difference"
+behavior = "Return members of A absent from B."
+invariants = ["directory", "encoding", "counts"]
+
+[[operations]]
+id = "symmetric-difference"
+behavior = "Return members present in exactly one operand."
+invariants = ["directory", "encoding", "counts"]
+
+[complexity]
+symbols = ["K = occupied directory entries in one input", "J = entries in the second input", "n = members in one input", "D = number of bitmap containers in one input", "U = 65536 local positions", "W = U/64 words per bitmap", "c = local cardinality", "r = local run count", "P = total payload bytes copied for unmatched keys", "T = sum of local kernel and normalization costs at matched keys"]
+model = "Flat sorted directory and packed containers with indexed access. Unit-cost 64-bit word logic, population count and bit scans. Count output writes. Treat U as a visible block-size parameter."
+space = "Resident logical bytes are O(K+1) metadata plus the sum of min(2c,8192,2+4r) over blocks. Excludes allocator slack. Binary operations add their output and O(U) temporary storage for one block. Ordered iteration needs constant cursor state."
+reason = "Directory lookup is binary. Local search is constant in B or logarithmic in A and R. Flat insertions may shift entries. A/A and interval sweeps are linear in input records, B/B takes W word steps, A/B takes O(c_array+W) or O(c_array) for filtering, and R/B takes O(r+W). Normalization can add O(U) per shared block."
+
+[[costs]]
+operation = "contains"
+worst = "O(log(K+2)+log(c+2))"
+typical = "After locating the block, use one word test in B, O(log(c+2)) in A or O(log(r+2)) in R."
+
+[[costs]]
+operation = "insert"
+worst = "O(K+U)"
+typical = "With no conversion or directory shift, bitmap edits take constant local work. Array or run splices shift up to c or r records after directory lookup."
+
+[[costs]]
+operation = "delete"
+worst = "O(K+U)"
+typical = "With no conversion or directory shift, bitmap edits take constant local work. Array or run splices shift up to c or r records after directory lookup."
+
+[[costs]]
+operation = "cardinality"
+worst = "O(1)"
+typical = "Read one cached total."
+
+[[costs]]
+operation = "iterate"
+worst = "O(1+K+n+D*W)"
+typical = "Array and run scans emit members directly. Each bitmap also scans W words."
+
+[[costs]]
+operation = "union"
+worst = "O(1+K+J+P+T)"
+typical = "A linear key merge skips irrelevant ranges. Only shared keys require pairwise kernels. Materializing output and copying unmatched payloads can dominate."
+
+[[costs]]
+operation = "intersection"
+worst = "O(1+K+J+P+T)"
+typical = "A linear key merge skips irrelevant ranges. Only shared keys require pairwise kernels. Materializing output and copying unmatched payloads can dominate."
+
+[[costs]]
+operation = "difference"
+worst = "O(1+K+J+P+T)"
+typical = "A linear key merge skips irrelevant ranges. Only shared keys require pairwise kernels. Materializing output and copying unmatched payloads can dominate."
+
+[[costs]]
+operation = "symmetric-difference"
+worst = "O(1+K+J+P+T)"
+typical = "A linear key merge skips irrelevant ranges. Only shared keys require pairwise kernels. Materializing output and copying unmatched payloads can dominate."
+
+[[performance]]
+id = "sparse"
+operation = "contains"
+basis = "measured"
+workload = "Visit i from 0 through 16777215 and retain it if i mod 1024 = 0. This yields 16384 members. Probe 65536 keys generated by a fresh std::mt19937 seeded with 7, each word reduced modulo 16777216. All methods returned 64 hits per pass."
+environment = "Single-threaded x86-64 Linux virtual environment reporting AMD EPYC 9V74. Resident data, unpinned CPU, no explicit cache flush. GCC 14.2.0, C++20, -O3 -march=native for the harness and standard-library baselines."
+expectation = "Median batch time per probe was 47.671 ns for CRoaring. Its portable encoding occupied 34824 bytes."
+bottlenecks = ["Directory and local searches versus direct bit addressing.", "Cache residency and probe hit rate."]
+sensitivity = "The bounded universe keeps the flat bitset at 2 MiB. A wider ID range raises that cost. Clustering changes the number and type of local containers."
+comparison = "Median ns per probe in the same run series: flat bitset 1.281, hash set 4.806, sorted array 105.865. Flat payload 2097152 bytes. Sorted uint32 payload 65536 bytes. Hash set used 16411 buckets plus nodes. Its allocated bytes were not measured."
+evidence = "Five fresh processes. Take the median of seven timed batch averages per process, then the median of the five process medians. Portable storage is reported by roaring_bitmap_portable_size_in_bytes."
+limitations = "Timings include loop and hit accumulation. They measure warm batch cost, not isolated request latency. Shared-host scheduling caused variability. Storage excludes heap overhead. CRoaring may optimize runs differently from the specified eager update policy."
+implementation = "Membership harness revision 1, CRoaring 5.2.2 native symbols from PyRoaring 1.2.0, GCC libstdc++ 14"
+protocol = "Build outside timing in ascending order with roaring_bitmap_of_ptr then roaring_bitmap_run_optimize. Compare in order with a vector of uint64 words, std::unordered_set<uint32_t> reserved for n before insertion and a vector<uint32_t> searched with std::binary_search. For each structure warm once, then use steady_clock for seven passes over the identical probe vector. Sum booleans and require equal totals. Divide elapsed nanoseconds by 65536."
+runs = 5
+date = "2026-12-29"
+
+[[performance]]
+id = "dense"
+operation = "contains"
+basis = "measured"
+workload = "Visit i from 0 through 16777215 and retain it if i mod 2 = 0. This yields 8388608 members. Probe 65536 keys generated by a fresh std::mt19937 seeded with 7, each word reduced modulo 16777216. All methods returned 32851 hits per pass."
+environment = "Single-threaded x86-64 Linux virtual environment reporting AMD EPYC 9V74. Resident data, unpinned CPU, no explicit cache flush. GCC 14.2.0, C++20, -O3 -march=native for the harness and standard-library baselines."
+expectation = "Median batch time per probe was 51.367 ns for CRoaring. Its portable encoding occupied 2099208 bytes."
+bottlenecks = ["Directory and local searches versus direct bit addressing.", "Cache residency and probe hit rate."]
+sensitivity = "The bounded universe keeps the flat bitset at 2 MiB. A wider ID range raises that cost. Clustering changes the number and type of local containers."
+comparison = "Median ns per probe in the same run series: flat bitset 0.970, hash set 47.760, sorted array 754.257. Flat payload 2097152 bytes. Sorted uint32 payload 33554432 bytes. Hash set used 8844859 buckets plus nodes. Its allocated bytes were not measured."
+evidence = "Five fresh processes. Take the median of seven timed batch averages per process, then the median of the five process medians. Portable storage is reported by roaring_bitmap_portable_size_in_bytes."
+limitations = "Timings include loop and hit accumulation. They measure warm batch cost, not isolated request latency. Shared-host scheduling caused variability. Storage excludes heap overhead. CRoaring may optimize runs differently from the specified eager update policy."
+implementation = "Membership harness revision 1, CRoaring 5.2.2 native symbols from PyRoaring 1.2.0, GCC libstdc++ 14"
+protocol = "Build outside timing in ascending order with roaring_bitmap_of_ptr then roaring_bitmap_run_optimize. Compare in order with a vector of uint64 words, std::unordered_set<uint32_t> reserved for n before insertion and a vector<uint32_t> searched with std::binary_search. For each structure warm once, then use steady_clock for seven passes over the identical probe vector. Sum booleans and require equal totals. Divide elapsed nanoseconds by 65536."
+runs = 5
+date = "2026-12-29"
+
+[[performance]]
+id = "clustered"
+operation = "contains"
+basis = "measured"
+workload = "Visit i from 0 through 16777215 and retain it if i mod 65536 < 4096. This yields 1048576 members. Probe 65536 keys generated by a fresh std::mt19937 seeded with 7, each word reduced modulo 16777216. All methods returned 4169 hits per pass."
+environment = "Single-threaded x86-64 Linux virtual environment reporting AMD EPYC 9V74. Resident data, unpinned CPU, no explicit cache flush. GCC 14.2.0, C++20, -O3 -march=native for the harness and standard-library baselines."
+expectation = "Median batch time per probe was 35.295 ns for CRoaring. Its portable encoding occupied 3620 bytes."
+bottlenecks = ["Directory and local searches versus direct bit addressing.", "Cache residency and probe hit rate."]
+sensitivity = "The bounded universe keeps the flat bitset at 2 MiB. A wider ID range raises that cost. Clustering changes the number and type of local containers."
+comparison = "Median ns per probe in the same run series: flat bitset 0.961, hash set 43.873, sorted array 116.404. Flat payload 2097152 bytes. Sorted uint32 payload 4194304 bytes. Hash set used 1056323 buckets plus nodes. Its allocated bytes were not measured."
+evidence = "Five fresh processes. Take the median of seven timed batch averages per process, then the median of the five process medians. Portable storage is reported by roaring_bitmap_portable_size_in_bytes."
+limitations = "Timings include loop and hit accumulation. They measure warm batch cost, not isolated request latency. Shared-host scheduling caused variability. Storage excludes heap overhead. CRoaring may optimize runs differently from the specified eager update policy."
+implementation = "Membership harness revision 1, CRoaring 5.2.2 native symbols from PyRoaring 1.2.0, GCC libstdc++ 14"
+protocol = "Build outside timing in ascending order with roaring_bitmap_of_ptr then roaring_bitmap_run_optimize. Compare in order with a vector of uint64 words, std::unordered_set<uint32_t> reserved for n before insertion and a vector<uint32_t> searched with std::binary_search. For each structure warm once, then use steady_clock for seven passes over the identical probe vector. Sum booleans and require equal totals. Divide elapsed nanoseconds by 65536."
+runs = 5
+date = "2026-12-29"
+
+[[performance]]
+id = "random"
+operation = "contains"
+basis = "measured"
+workload = "Visit i from 0 through 16777215 and retain it if the next std::mt19937(42) word mod 16 is zero, drawing once per i from a single engine. This yields 1047141 members. Probe 65536 keys generated by a fresh std::mt19937 seeded with 7, each word reduced modulo 16777216. All methods returned 4054 hits per pass."
+environment = "Single-threaded x86-64 Linux virtual environment reporting AMD EPYC 9V74. Resident data, unpinned CPU, no explicit cache flush. GCC 14.2.0, C++20, -O3 -march=native for the harness and standard-library baselines."
+expectation = "Median batch time per probe was 111.269 ns for CRoaring. Its portable encoding occupied 2085582 bytes."
+bottlenecks = ["Directory and local searches versus direct bit addressing.", "Cache residency and probe hit rate."]
+sensitivity = "The bounded universe keeps the flat bitset at 2 MiB. A wider ID range raises that cost. Clustering changes the number and type of local containers."
+comparison = "Median ns per probe in the same run series: flat bitset 1.005, hash set 75.103, sorted array 209.030. Flat payload 2097152 bytes. Sorted uint32 payload 4188564 bytes. Hash set used 1056323 buckets plus nodes. Its allocated bytes were not measured."
+evidence = "Five fresh processes. Take the median of seven timed batch averages per process, then the median of the five process medians. Portable storage is reported by roaring_bitmap_portable_size_in_bytes."
+limitations = "Timings include loop and hit accumulation. They measure warm batch cost, not isolated request latency. Shared-host scheduling caused variability. Storage excludes heap overhead. CRoaring may optimize runs differently from the specified eager update policy."
+implementation = "Membership harness revision 1, CRoaring 5.2.2 native symbols from PyRoaring 1.2.0, GCC libstdc++ 14"
+protocol = "Build outside timing in ascending order with roaring_bitmap_of_ptr then roaring_bitmap_run_optimize. Compare in order with a vector of uint64 words, std::unordered_set<uint32_t> reserved for n before insertion and a vector<uint32_t> searched with std::binary_search. For each structure warm once, then use steady_clock for seven passes over the identical probe vector. Sum booleans and require equal totals. Divide elapsed nanoseconds by 65536."
+runs = 5
+date = "2026-12-29"
+
+[[performance]]
+id = "insert-model"
+operation = "insert"
+basis = "analytical"
+workload = "Insert the 4097th distinct even value into a block holding 0,2,...,8190."
+environment = "Single CPU thread, resident packed containers and 64-bit word operations."
+expectation = "Expect a conversion spike when the sparse array becomes a bitmap."
+bottlenecks = ["Clearing words and scattering set bits."]
+sensitivity = "Contiguous arrivals favor runs instead. Repeated crossing of 4096 causes churn."
+comparison = "A preallocated flat bitset needs one bit edit."
+evidence = "4097 isolated values cost 8194 array bytes, 16390 run bytes or 8192 bitmap bytes."
+limitations = "Logical work or payload estimate. Excludes allocator overhead and elapsed time."
+
+[[performance]]
+id = "delete-model"
+operation = "delete"
+basis = "analytical"
+workload = "Remove 8192 from the 4097 even values 0 through 8192."
+environment = "Single CPU thread, resident packed containers and 64-bit word operations."
+expectation = "The representation switches back to a sorted array."
+bottlenecks = ["Extracting set positions and allocating the output."]
+sensitivity = "Deleting the interior of a long run may only split one interval."
+comparison = "A hash set can erase a key without recoding a whole block."
+evidence = "The 1024-word scan emits 4096 uint16 values, tying the bitmap at 8192 bytes."
+limitations = "Logical work or payload estimate. Excludes allocator overhead and elapsed time."
+
+[[performance]]
+id = "cardinality-model"
+operation = "cardinality"
+basis = "analytical"
+workload = "Read the size of a million-member index after each completed update."
+environment = "Single CPU thread, resident packed containers and 64-bit word operations."
+expectation = "A hot total requires one scalar load per read."
+bottlenecks = ["Count maintenance moves work to mutations."]
+sensitivity = "A cold header can incur a cache miss."
+comparison = "A flat bitset without a cached count must reduce its words."
+evidence = "One uint64 load replaces 262144 word popcounts for an uncached-count 24-bit universe."
+limitations = "Logical work or payload estimate. Excludes allocator overhead and elapsed time."
+
+[[performance]]
+id = "iterate-model"
+operation = "iterate"
+basis = "analytical"
+workload = "Emit 4096 consecutive IDs from each of 256 blocks as uint32."
+environment = "Single CPU thread, resident packed containers and 64-bit word operations."
+expectation = "Output traffic can dominate even with tiny compressed input."
+bottlenecks = ["Per-member emission and destination writes."]
+sensitivity = "A range-aware consumer could accept one interval per block instead."
+comparison = "A sorted vector reads one uint32 per value before emitting it."
+evidence = "256 six-byte run payloads produce 1048576 IDs or 4194304 output bytes."
+limitations = "Logical work or payload estimate. Excludes allocator overhead and elapsed time."
+
+[[performance]]
+id = "union-model"
+operation = "union"
+basis = "analytical"
+workload = "Combine 256 corresponding bitmap blocks containing evens and odds respectively."
+environment = "Single CPU thread, resident packed containers and 64-bit word operations."
+expectation = "The union fills each block and normalizes to one run."
+bottlenecks = ["Input bandwidth and run detection."]
+sensitivity = "Unrelated irregular masks can leave a bitmap result."
+comparison = "A flat bitset OR has the same word count but retains dense output."
+evidence = "256*1024 word ORs yield 256 full runs occupying 1536 payload bytes."
+limitations = "Logical work or payload estimate. Excludes allocator overhead and elapsed time."
+
+[[performance]]
+id = "intersection-model"
+operation = "intersection"
+basis = "analytical"
+workload = "Intersect 256 arrays of 64 values each with matching bitmap blocks."
+environment = "Single CPU thread, resident packed containers and 64-bit word operations."
+expectation = "Filtering array members avoids a full scan of the bitmap words."
+bottlenecks = ["Scattered bitmap reads."]
+sensitivity = "Dense arrays reduce the advantage."
+comparison = "A full 24-bit bitset AND visits 262144 word pairs."
+evidence = "256*64 gives 16384 bit tests plus directory and output work."
+limitations = "Logical work or payload estimate. Excludes allocator overhead and elapsed time."
+
+[[performance]]
+id = "difference-model"
+operation = "difference"
+basis = "analytical"
+workload = "Subtract the middle 1024 positions of each of 256 full blocks using run inputs."
+environment = "Single CPU thread, resident packed containers and 64-bit word operations."
+expectation = "Two surviving spans per block require little work."
+bottlenecks = ["Directory traversal and result allocation."]
+sensitivity = "Many short holes increase fragmentation."
+comparison = "A flat bitset AND-NOT scans 262144 word pairs."
+evidence = "Each block has four interval endpoint events and ten output payload bytes."
+limitations = "Logical work or payload estimate. Excludes allocator overhead and elapsed time."
+
+[[performance]]
+id = "symmetric-difference-model"
+operation = "symmetric-difference"
+basis = "analytical"
+workload = "Compare 256 matching bitmap blocks where each pair differs at ten isolated positions."
+environment = "Single CPU thread, resident packed containers and 64-bit word operations."
+expectation = "An XOR scan produces small sorted change lists."
+bottlenecks = ["Word reads and sparse extraction."]
+sensitivity = "Uncorrelated inputs may leave dense output."
+comparison = "A sorted-array merge can inspect millions of individual members."
+evidence = "262144 word XORs yield 2560 uint16 positions, or 5120 payload bytes."
+limitations = "Logical work or payload estimate. Excludes allocator overhead and elapsed time."
+
+[[observations]]
+scenario = "sparse"
+metric = "latency"
+unit = "ns"
+statistic = "median"
+value = 47.6707
+samples = 5
+scope = "CRoaring. Batch-average nanoseconds per membership probe, summarized across five process medians."
+
+[[observations]]
+scenario = "sparse"
+metric = "latency"
+unit = "ns"
+statistic = "median"
+value = 1.28117
+samples = 5
+scope = "Flat bitset. Batch-average nanoseconds per membership probe, summarized across five process medians."
+
+[[observations]]
+scenario = "sparse"
+metric = "latency"
+unit = "ns"
+statistic = "median"
+value = 4.80565
+samples = 5
+scope = "Hash set. Batch-average nanoseconds per membership probe, summarized across five process medians."
+
+[[observations]]
+scenario = "sparse"
+metric = "latency"
+unit = "ns"
+statistic = "median"
+value = 105.865
+samples = 5
+scope = "Sorted array. Batch-average nanoseconds per membership probe, summarized across five process medians."
+
+[[observations]]
+scenario = "sparse"
+metric = "storage"
+unit = "bytes"
+statistic = "single"
+value = 34824
+scope = "Portable CRoaring encoding including headers. Excludes runtime allocations."
+
+[[observations]]
+scenario = "dense"
+metric = "latency"
+unit = "ns"
+statistic = "median"
+value = 51.3667
+samples = 5
+scope = "CRoaring. Batch-average nanoseconds per membership probe, summarized across five process medians."
+
+[[observations]]
+scenario = "dense"
+metric = "latency"
+unit = "ns"
+statistic = "median"
+value = 0.969894
+samples = 5
+scope = "Flat bitset. Batch-average nanoseconds per membership probe, summarized across five process medians."
+
+[[observations]]
+scenario = "dense"
+metric = "latency"
+unit = "ns"
+statistic = "median"
+value = 47.7601
+samples = 5
+scope = "Hash set. Batch-average nanoseconds per membership probe, summarized across five process medians."
+
+[[observations]]
+scenario = "dense"
+metric = "latency"
+unit = "ns"
+statistic = "median"
+value = 754.257
+samples = 5
+scope = "Sorted array. Batch-average nanoseconds per membership probe, summarized across five process medians."
+
+[[observations]]
+scenario = "dense"
+metric = "storage"
+unit = "bytes"
+statistic = "single"
+value = 2099208
+scope = "Portable CRoaring encoding including headers. Excludes runtime allocations."
+
+[[observations]]
+scenario = "clustered"
+metric = "latency"
+unit = "ns"
+statistic = "median"
+value = 35.2955
+samples = 5
+scope = "CRoaring. Batch-average nanoseconds per membership probe, summarized across five process medians."
+
+[[observations]]
+scenario = "clustered"
+metric = "latency"
+unit = "ns"
+statistic = "median"
+value = 0.961197
+samples = 5
+scope = "Flat bitset. Batch-average nanoseconds per membership probe, summarized across five process medians."
+
+[[observations]]
+scenario = "clustered"
+metric = "latency"
+unit = "ns"
+statistic = "median"
+value = 43.873
+samples = 5
+scope = "Hash set. Batch-average nanoseconds per membership probe, summarized across five process medians."
+
+[[observations]]
+scenario = "clustered"
+metric = "latency"
+unit = "ns"
+statistic = "median"
+value = 116.404
+samples = 5
+scope = "Sorted array. Batch-average nanoseconds per membership probe, summarized across five process medians."
+
+[[observations]]
+scenario = "clustered"
+metric = "storage"
+unit = "bytes"
+statistic = "single"
+value = 3620
+scope = "Portable CRoaring encoding including headers. Excludes runtime allocations."
+
+[[observations]]
+scenario = "random"
+metric = "latency"
+unit = "ns"
+statistic = "median"
+value = 111.269
+samples = 5
+scope = "CRoaring. Batch-average nanoseconds per membership probe, summarized across five process medians."
+
+[[observations]]
+scenario = "random"
+metric = "latency"
+unit = "ns"
+statistic = "median"
+value = 1.0049
+samples = 5
+scope = "Flat bitset. Batch-average nanoseconds per membership probe, summarized across five process medians."
+
+[[observations]]
+scenario = "random"
+metric = "latency"
+unit = "ns"
+statistic = "median"
+value = 75.103
+samples = 5
+scope = "Hash set. Batch-average nanoseconds per membership probe, summarized across five process medians."
+
+[[observations]]
+scenario = "random"
+metric = "latency"
+unit = "ns"
+statistic = "median"
+value = 209.03
+samples = 5
+scope = "Sorted array. Batch-average nanoseconds per membership probe, summarized across five process medians."
+
+[[observations]]
+scenario = "random"
+metric = "storage"
+unit = "bytes"
+statistic = "single"
+value = 2085582
+scope = "Portable CRoaring encoding including headers. Excludes runtime allocations."
+
+[[checks]]
+id = "vectors"
+kind = "example"
+operations = ["contains", "insert", "delete", "cardinality", "iterate", "union", "intersection", "difference", "symmetric-difference"]
+cases = ["edit","negative","too-large","or","and","minus","xor","unsigned","empty"]
+procedure = "Build a and optional b from JSON arrays. For an ops trace, return one result per operation in order. For binary operations return the sorted result array. An explicit invalid point argument must raise the named error."
+acceptance = "Exact JSON equality or the specified error category."
+
+[[checks]]
+id = "pairs"
+kind = "differential"
+operations = ["contains", "insert", "delete", "cardinality", "iterate", "union", "intersection", "difference", "symmetric-difference"]
+invariants = ["directory","encoding","counts"]
+procedure = """
+Construct four sets from local values: empty, A={0,2,63,64,100,65535},
+B=all even values below 65536, R=the inclusive interval 60..5000.
+For each ordered pair and shifts 0, 65536 and 4294901760 add the shift to
+both sets. Compare all four binary results with independent ordinary sets.
+Check sorted iteration, counts, self operations and unchanged inputs.
+Repeat after portable round trips. For each shifted input insert and then
+delete each shifted value in [0,1,63,64,65535] in sequence, updating the
+oracle in lockstep. Compare membership and size after every edit.
+"""
+acceptance = "All 192 initial binary results and all round-trip repetitions equal the oracle. No stale counts, duplicate members or operand mutations."
+
+[[checks]]
+id = "transitions"
+kind = "property"
+operations = ["insert","delete","contains","iterate","cardinality"]
+procedure = "Insert even values 0 through 8190 then 8192 and remove 8192. Separately insert 0,1,2,3, remove 1 and reinsert it. Finally build the entire block 0..65535 and remove 32768. Inspect normalized types, counts, intervals and membership."
+acceptance = "The even-value states are A,B,A at counts 4096,4097,4096. The short sequence is A at three consecutive values, R at four, A after the split and R after repair. The full block has one run and count 65536, then two runs totaling 65535."
+
+[[cases]]
+id = "edit"
+operation = "insert"
+input = '{"a":[65535,65536],"ops":[["insert",65535],["insert",4294967295],["delete",0],["delete",65536],["contains",65536],["cardinality"],["iterate"]]}'
+expected = '[false,true,false,true,false,2,[65535,4294967295]]'
+
+[[cases]]
+id = "negative"
+operation = "delete"
+input = '{"a":[],"ops":[["delete",-1]]}'
+error = "invalid-value"
+
+[[cases]]
+id = "too-large"
+operation = "insert"
+input = '{"a":[],"ops":[["insert",4294967296]]}'
+error = "invalid-value"
+
+[[cases]]
+id = "or"
+operation = "union"
+input = '{"a":[0,63,64,65535,65536],"b":[1,63,65536,4294967295]}'
+expected = '[0,1,63,64,65535,65536,4294967295]'
+
+[[cases]]
+id = "and"
+operation = "intersection"
+input = '{"a":[0,63,64,65535,65536],"b":[1,63,65536,4294967295]}'
+expected = '[63,65536]'
+
+[[cases]]
+id = "minus"
+operation = "difference"
+input = '{"a":[0,63,64,65535,65536],"b":[1,63,65536,4294967295]}'
+expected = '[0,64,65535]'
+
+[[cases]]
+id = "xor"
+operation = "symmetric-difference"
+input = '{"a":[0,63,64,65535,65536],"b":[1,63,65536,4294967295]}'
+expected = '[0,1,64,65535,4294967295]'
+
+[[cases]]
+id = "unsigned"
+operation = "iterate"
+input = '{"a":[4294967295,2147483648,0,0],"ops":[["iterate"]]}'
+expected = '[[0,2147483648,4294967295]]'
+
+[[cases]]
+id = "empty"
+operation = "cardinality"
+input = '{"a":[],"ops":[["cardinality"],["iterate"]]}'
+expected = '[0,[]]'
+
+[[sources]]
+id = "roaring"
+kind = "paper"
+title = "Better bitmap performance with Roaring bitmaps"
+locator = "https://arxiv.org/abs/1402.6407"
+note = "Partitioned representation and array versus bitmap tradeoffs."
+
+[[sources]]
+id = "optimized"
+kind = "paper"
+title = "Roaring Bitmaps: Implementation of an Optimized Software Library"
+locator = "https://arxiv.org/abs/1709.07821"
+note = "Container kernels, population counting and SIMD techniques."
+
+[[sources]]
+id = "portable"
+kind = "standard"
+title = "RoaringFormatSpec — Specification of the compressed-bitmap Roaring format"
+locator = "https://github.com/RoaringBitmap/RoaringFormatSpec"
+note = "Portable layout, run encoding and unsigned 64-bit extension."
+
+[[sources]]
+id = "croaring"
+kind = "software"
+title = "CRoaring"
+locator = "https://github.com/RoaringBitmap/CRoaring"
+note = "Native implementation used for membership measurements and semantic comparisons."
+

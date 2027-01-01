@@ -1,0 +1,384 @@
+[spec]
+format = "1.3"
+format_url = "https://algspec.org/formats/1.3/"
+id = "reciprocal-rank-fusion"
+version = "1.0.2"
+canonical_url = "https://algspec.org/specs/reciprocal-rank-fusion-1.0.2.toml"
+title = "Reciprocal Rank Fusion"
+summary = "Merge ranked lists by adding a reciprocal contribution for each document’s position in each list. Combine keyword and vector search without calibrating their relevance scores."
+status = "published"
+independent_ai_review = ""
+human_review = ""
+language = "en"
+updated = "2026-12-31"
+change = "Migrated to Algorithm Specification 1.3. Updated publication status and added independent AI and human review date fields. No changes to algorithm behavior."
+authors = ["OpenAI ChatGPT"]
+license = "CC0-1.0"
+origin = "The unweighted rule and default k follow Cormack, Clarke and Büttcher (2009). This specification adds conventions for partial lists, duplicates, ties, weights, arithmetic and top-K output."
+
+[classification]
+kind = "algorithm"
+domains = ["information-retrieval", "search", "recommender-systems"]
+tasks = ["rank-aggregation", "hybrid-search", "top-k-selection"]
+techniques = ["reciprocal-weighting", "score-aggregation", "bounded-heap"]
+inputs = ["ranked-lists", "document-identifiers"]
+access = ["sequential", "in-memory"]
+execution = ["serial"]
+properties = ["deterministic", "exact", "offline", "out-of-place"]
+aliases = ["RRF", "Weighted Reciprocal Rank Fusion"]
+tags = ["lexical-search", "vector-search", "semantic-search", "metasearch"]
+maturity = "established"
+
+[discovery]
+problems = ["Combine ranked results from keyword and vector search without calibrating their scores", "Merge several ranked lists into one ordered list using only document positions", "Fuse retrieval results from multiple queries or engines"]
+search_terms = ["rank fusion algorithm", "RRF hybrid search", "combine ranked lists", "reciprocal rank weighting", "multi list ranking merge"]
+common_applications = ["Hybrid lexical and vector search", "Metasearch result merging", "Combining results from multiple query rewrites", "Passage reranking candidate selection"]
+
+[assessment]
+applications = [
+  "Combine BM25 matches for identifiers and error codes with dense vector hits for paraphrases of the same query.",
+  "Merge ranked passages from several query rewrites before sending a small candidate set to a reranker.",
+  "Combine independent retrieval systems over a shared document collection when their raw scores have different units or distributions."
+]
+avoid = ["Use a calibrated or learned ranker when score gaps carry important evidence and sufficient judgments are available.", "Resolve document identity and access restrictions before combining lists from separate indexes."]
+strengths = ["Any score transformation preserving each list order leaves fusion unchanged. BM25 and cosine similarities need no shared scale.", "A document supported by several systems can outrank a single system’s first choice without training data."]
+drawbacks = ["Discarding score gaps loses information about exceptional matches.", "Correlated systems can repeatedly reward the same mistake.", "No document outside the supplied candidate union can be recovered."]
+implementation = "moderate"
+difficulty_reason = "Accumulation is simple. Reproducible boundaries require consistent identity, exact comparisons near ties and the same total order in selection and presentation."
+failure_modes = ["Counting repeated hits from one source inflates its influence.", "Combining passage IDs with parent IDs splits evidence.", "Cutting each input to the requested output length can remove a consensus winner.", "Using rounded scores for heap comparisons can change membership at the cutoff."]
+supersession = "unknown"
+
+[[relations]]
+kind = "complements"
+target = "Block-Max WAND"
+entry = "block-max-weak-and"
+reason = "Block-Max WAND produces one ranked lexical list. RRF can merge it with dense retrieval or other ranked lists using positions instead of incompatible scores."
+conditions = "Applies when component scores are not calibrated or comparable."
+
+[[relations]]
+kind = "alternative"
+target = "CombSUM score fusion"
+reason = "CombSUM adds normalized scores or probabilities. RRF uses only ranks and needs no score calibration, but discards score magnitude information."
+
+[[relations]]
+kind = "alternative"
+target = "Borda count"
+reason = "Borda count aggregates ranks with linearly decreasing point contributions. RRF uses reciprocal contributions, so deep positions retain less influence."
+
+[contract]
+inputs = """
+For one query, lists is a finite array of ordered arrays of nonempty Unicode
+scalar strings. Each string is a canonical document ID. Compare IDs by exact
+UTF-8 bytes, with no case folding, locale rules or implicit normalization.
+An optional weights array supplies one finite nonnegative rational per list
+in matching order. Omission assigns one to each. A decimal weight denotes
+its exact decimal value. Optional k controls smoothing. Optional limit is
+the requested output count K. Neither parameter sets input retrieval depth.
+"""
+outputs = """
+Return an ordered array of [id, score] pairs. Rank by decreasing mathematical
+score, then increasing unsigned lexicographic UTF-8 byte order of ID, with
+shorter prefixes first. Fixtures encode scores as reduced "numerator/denominator"
+strings with positive denominator, including /1 for integers. An API may
+expose an equivalent exact representation.
+"""
+preconditions = ["Each list ranks the same query and uses a common document namespace and granularity.", "Supplied order resolves source score ties. When converting unordered tie groups, order each group by ascending ID before truncating. Preserve an already ordered list exactly."]
+postconditions = ["Return the first min(K,U) distinct positive-weight candidates in the total order, or all U when limit is absent.", "Each document contributes at most once per source. Inputs remain unchanged."]
+errors = [
+  "Validate even for limit zero. In order, reject malformed lists or IDs as invalid-lists, invalid k as invalid-k, invalid limit as invalid-limit and malformed, negative, nonfinite or mismatched weights as invalid-weights.",
+  "On insufficient storage or index capacity return resource-exhausted. If exact scores cannot be resolved return arithmetic-failure. Return no partial output and leave inputs unchanged."
+]
+edge_cases = [
+  "Empty lists, no lists, all weights zero or limit zero yield an empty result. A zero-weight source introduces no candidates.",
+  "Only the first occurrence of an ID in a list contributes. Later occurrences consume raw positions. For [A,A,B], B has rank 3.",
+  "A missing document contributes zero, including when it falls beyond a source cutoff. Never extrapolate a tail rank or renormalize by the number of appearances.",
+  "Each supplied list is a separate vote, including two identical lists. Equal fused scores never expand the requested result count."
+]
+freedom = ["Choose map, score representation and selection strategy consistent with exact output. Diagnostic decimal displays may be rounded after selection."]
+
+[[parameters]]
+id = "k"
+type = "integer"
+meaning = "Nonnegative smoothing constant added to each one-based rank."
+min = 0
+default = 60
+guidance = "At k = 0, first place contributes ten times as much as tenth. At k = 60 the ratio is 70/61. Large k relative to list depth favors repeated appearances. Tune on development queries."
+
+[[parameters]]
+id = "limit"
+type = "integer"
+meaning = "Maximum result count K. Omission requests the full ranking."
+min = 0
+guidance = "Choose K for the downstream page or reranker. Tune each input depth independently."
+
+[[parameters]]
+id = "weight"
+type = "real"
+meaning = "Per-source multiplier w_i, repeated once for each list in weights. Zero disables a source."
+min = 0
+default = 1
+guidance = "Start with equal weights. Tune ratios on held-out development data. Multiplying every weight by a common positive factor scales all scores without changing order."
+
+[method]
+state = "A map M from ID to (exact accumulated score, last contributing source index), initially empty. For limited selection use an initially empty heap whose root is the worst retained pair."
+steps = """
+Validate the full request and resolve defaults. If limit is zero return [].
+For each source i in input order:
+    Skip the source if w_i = 0.
+    For each raw position r = 1,...,length(lists[i]):
+        d = lists[i][r-1]
+        If d is absent, initialize M[d] = (0, absent).
+        If M[d].last = i, continue.
+        M[d].score = M[d].score + w_i / (k + r)
+        M[d].last = i
+
+Let U = size(M). For no limit or K >= U, sort all pairs best first.
+Otherwise scan the completed map once:
+    If heap size < K, insert the pair.
+    Else if the pair beats the root, replace the root and restore heap order.
+    Otherwise discard the pair.
+Sort the heap contents best first and return them.
+For equal scores the larger ID is worse. Use this rule in both stages.
+"""
+correctness = """
+For each document d let r_i(d) be its first one-based position in list i.
+Its score is the sum of w_i/(k+r_i(d)) over positive-weight lists containing
+d. Unit weights give ordinary RRF. Since k >= 0, every denominator is positive.
+Sources are processed contiguously. The last-source marker therefore suppresses
+exactly the later occurrences in the current source. Induction over positions
+gives the score formula. The finite input bounds all accumulation loops.
+Once scores are final, a full heap contains the best K pairs seen so far.
+A new pair can enter exactly when it beats the worst retained pair. Replacing
+that pair preserves the property. The ID rule makes this order total, so
+sorting the retained set yields the same prefix as sorting the entire map.
+"""
+pitfalls = ["Never use rank zero or integer division.", "Do not evict low partial scores during accumulation. Later lists may reverse their order.", "The last-source marker requires a contiguous scan per list. Interleaving sources needs separate duplicate tracking.", "Use checked or widened addition for k+r and exact products for fraction comparisons."]
+optimizations = ["Cache reciprocal terms for frequently repeated ranks when the memory cost is acceptable.", "Use certified numerical intervals to compare separated scores and exact fractions for overlapping intervals. Preserve contributions needed for exact output.", "For large K relative to U, a full sort may be simpler and faster than heap selection followed by sorting."]
+implementation_notes = ["Merge multiple hits for the same parent according to an explicit upstream policy when ranking documents from chunks.", "Apply authorization filters consistently before ranking. A failed retriever is operationally distinct from a successful empty response. Record degraded retrieval outside the fusion result."]
+example = """
+Keyword search returns [A,B,C] and vector search returns [D,B,A].
+At k = 60, B earns 2/62 = 1/31. A earns 1/61 + 1/63 = 124/3843.
+A leads B by only 1/119133, followed by D and C. Rounding to four
+decimal places hides that margin. Requesting one result still requires
+the deeper ranks. With both lists cut to depth one, A and D tie.
+"""
+
+[[invariants]]
+id = "source-once"
+statement = "M contains exactly the IDs encountered in enabled sources. Each score sums one term per such source using its first observed rank. The marker identifies the latest contributing source."
+when = "After every processed position."
+
+[[invariants]]
+id = "prefix"
+statement = "After t completed candidates the heap contains the best min(t,K) of them, with the worst retained pair at the root when nonempty."
+when = "After each bounded selection update."
+
+[[operations]]
+id = "fuse"
+behavior = "Combine the supplied rankings with optional weights and return the requested prefix of the final order."
+invariants = ["source-once", "prefix"]
+
+[complexity]
+symbols = ["L = number of lists", "N = total raw positions", "U = distinct enabled candidates", "H = requested count capped at U, or U for full output"]
+model = "Unit-cost arithmetic and bounded-length ID operations. Worst case uses a balanced search tree. Typical cost assumes expected constant-time hash operations. Exact fraction growth and variable-length string processing add operand-dependent costs."
+space = "O(1 + U + H) auxiliary records excluding inputs and returned pairs. Exact numerator and denominator storage depends on source count, ranks and weight precision."
+reason = "Inspect L headers and N entries. At most N dictionary updates cost logarithmic time each in a balanced tree. Selection scans U pairs and sorting H survivors costs O(H log(H+1)). Each map record also serves as duplicate state."
+
+[[costs]]
+operation = "fuse"
+worst = "O(1 + L + N log(U+2) + U log(H+2)) with a balanced tree and bounded heap or full sort"
+typical = "With well-distributed hashes expect O(1 + L + N + U log(H+2)) work. A collision-prone unprotected hash table can degrade to quadratic time."
+
+[[performance]]
+id = "hybrid-page"
+operation = "fuse"
+basis = "analytical"
+workload = "Two duplicate-free lists of depth 100 with 40 shared IDs, k = 60, unit weights and K = 10."
+environment = "Single CPU thread with in-memory integer handles for canonical IDs, a preallocated hash map and a ten-entry heap."
+expectation = "The small candidate set needs few temporary records. Hash lookups and exact comparisons can cost more than generating reciprocal terms. Upstream retrieval latency is excluded."
+bottlenecks = ["ID resolution and hash probes.", "Exact comparison of close scores."]
+sensitivity = "More overlap reduces the map size while increasing the number of multi-term scores. Repeated queries at fixed k can reuse the same 100 reciprocal terms."
+comparison = "Full sorting orders 160 candidates. Heap selection scans those candidates but sorts only ten survivors. At this size either may win."
+evidence = "There are 200 contributions and 100 + 100 - 40 = 160 distinct candidates. The heap holds at most ten pairs."
+limitations = "Analytical counts only. No measured latency or assumed speedup."
+
+[[performance]]
+id = "deep-fanout"
+operation = "fuse"
+basis = "analytical"
+workload = "Twenty disjoint rankings of 10000 unique IDs each, unit weights, k = 60 and K = 20."
+environment = "One CPU thread with resident UTF-8 IDs, a hash table and bounded heap."
+expectation = "The map dominates temporary storage. Random probes and ID comparisons across tied rank groups can dominate selection. All twenty first-place documents survive."
+bottlenecks = ["Hash table growth, cache misses and long common ID prefixes."]
+sensitivity = "With identical rankings the map shrinks to 10000 entries while the same number of contributions remains. Unequal weights can break the equal-rank ties."
+comparison = "Full sorting orders 200000 pairs. The heap retains twenty but the general accumulation method still stores the full union."
+evidence = "20 × 10000 = 200000 candidates. Each rank creates a twenty-way tie because the lists are disjoint."
+limitations = "This extreme overlap comparison predicts storage demand, not wall-clock performance."
+
+[[checks]]
+id = "examples"
+operations = ["fuse"]
+kind = "example"
+cases = ["hybrid","winner","duplicate","weighted","disabled","equal","missing","empty","zero","bad-k","bad-limit","bad-weight","bad-count","bad-id"]
+procedure = "Run all fixtures with the stated defaults and canonical fraction encoding."
+acceptance = "Match the exact ordered pairs or the specified error."
+
+[[checks]]
+id = "reference"
+operations = ["fuse"]
+kind = "differential"
+invariants = ["source-once","prefix"]
+procedure = """
+Enumerate every ordered pair of lists of lengths 0 through 3 over A,B,C
+with repetition. Try k in {0,60}, weights in {[1,1],[0,1],[2,1]} and
+limit in {0,1,2,3,4}. For each candidate independently find its first
+position in each source by linear search. Sum exact rational contributions,
+exclude zero totals, fully sort and take the requested prefix. Repeat with
+the source order and corresponding weights reversed.
+"""
+acceptance = "Both source orders and every selection strategy must agree with the reference scores and ordered IDs."
+
+[[checks]]
+id = "quality-example"
+operations = ["fuse"]
+kind = "property"
+procedure = """
+Use three synthetic queries, each with R as its sole relevant document.
+The lexical and vector lists respectively are
+q1 [R,A] and [B,A]
+q2 [B,A] and [R,A]
+q3 [A,R] and [B,R].
+Use k = 60 and equal weights. Give an absent R reciprocal rank zero.
+Compute mean reciprocal rank through position 3 and mean Recall@2.
+"""
+acceptance = """
+Fusion must return [A,B,R], [A,B,R], [R,A,B]. Each standalone system
+has MRR@3 = (1 + 0 + 1/2)/3 = 1/2 and Recall@2 = 2/3.
+Fusion has MRR@3 = (1/3 + 1/3 + 1)/3 = 5/9 and Recall@2 = 1/3.
+Agreement promotes the relevant result on q3 but promotes a distractor
+on q1 and q2. The MRR gain conceals a loss at the two-result cutoff.
+These are constructed examples, not estimates of production relevance.
+"""
+
+[[checks]]
+id = "retrieval-quality"
+operations = ["fuse"]
+kind = "review"
+procedure = """
+Freeze the corpus, filters, query split, relevance judgments, lexical BM25
+configuration and embedding model/index revision. Include exact names,
+identifiers, paraphrases and mixed queries. Retrieve each source to depths
+10, 50 and 100. Cache the ordered lists so all fusion runs share inputs.
+On development queries select depth, k from {0,10,60,100} and lexical to
+vector weight ratios from {1:2,1:1,2:1}. Freeze settings before final scoring.
+
+On the same held-out queries compare lexical alone, vector alone, equal
+RRF at k = 60 and the tuned configuration. Pool and judge candidates
+blind to source. Record unjudged coverage and treat unjudged hits as zero
+gain. Use grades 0 through 3, positive grades relevant. Exclude and count
+queries without known positives. Compute nDCG@10 using gain 2^grade - 1,
+discount 1/log2(rank+1) and the ideal judged ranking. Compute MRR@10
+from the first positive, zero if absent, and Recall@10 as distinct positives
+returned divided by all known positives. Missing positions have zero gain.
+Report candidate union recall before fusion separately from ranked recall.
+"""
+acceptance = """
+Require per-query scores, macro means and paired differences against both
+standalone systems overall and by query type. Check each metric is in [0,1]
+and fused Recall@10 never exceeds candidate union recall. Report a gain
+only for the metric and comparison actually improved. Publish query counts,
+judgment coverage and regressions. No universal improvement is assumed.
+"""
+
+[[sources]]
+id = "cormack-2009"
+kind = "paper"
+title = "Reciprocal Rank Fusion outperforms Condorcet and individual Rank Learning Methods"
+authors = ["G. V. Cormack", "C. L. A. Clarke", "Stefan Büttcher"]
+year = 2009
+locator = "https://cormack.uwaterloo.ca/cormack/cormacksigir09-rrf.pdf"
+note = "Section 1 defines the equal-weight formula on complete rankings and describes the choice of 60. Its experimental results concern the paper’s collections. The synthetic hybrid examples here are independent."
+
+[[cases]]
+id = "hybrid"
+operation = "fuse"
+input = '{"lists":[["A","B","C"],["D","B","A"]]}'
+expected = '[["A","124/3843"],["B","1/31"],["D","1/61"],["C","1/63"]]'
+
+[[cases]]
+id = "winner"
+operation = "fuse"
+input = '{"lists":[["A","B"],["C","B"]],"limit":1}'
+expected = '[["B","1/31"]]'
+
+[[cases]]
+id = "duplicate"
+operation = "fuse"
+input = '{"lists":[["A","A","B"]],"k":0}'
+expected = '[["A","1/1"],["B","1/3"]]'
+
+[[cases]]
+id = "weighted"
+operation = "fuse"
+input = '{"lists":[["A","B"],["B","A"]],"k":0,"weights":[0.5,2]}'
+expected = '[["B","9/4"],["A","3/2"]]'
+
+[[cases]]
+id = "disabled"
+operation = "fuse"
+input = '{"lists":[["A"],["B"]],"weights":[0,0]}'
+expected = '[]'
+
+[[cases]]
+id = "equal"
+operation = "fuse"
+input = '{"lists":[["z"],["A"]],"limit":1}'
+expected = '[["A","1/61"]]'
+
+[[cases]]
+id = "missing"
+operation = "fuse"
+input = '{"lists":[[],["C"],["B"]],"limit":9}'
+expected = '[["B","1/61"],["C","1/61"]]'
+
+[[cases]]
+id = "empty"
+operation = "fuse"
+input = '{"lists":[]}'
+expected = '[]'
+
+[[cases]]
+id = "zero"
+operation = "fuse"
+input = '{"lists":[["A"]],"limit":0}'
+expected = '[]'
+
+[[cases]]
+id = "bad-k"
+operation = "fuse"
+input = '{"lists":[],"k":-1}'
+error = "invalid-k"
+
+[[cases]]
+id = "bad-limit"
+operation = "fuse"
+input = '{"lists":[],"limit":-2}'
+error = "invalid-limit"
+
+[[cases]]
+id = "bad-weight"
+operation = "fuse"
+input = '{"lists":[[]],"weights":[-1]}'
+error = "invalid-weights"
+
+[[cases]]
+id = "bad-count"
+operation = "fuse"
+input = '{"lists":[[]],"weights":[]}'
+error = "invalid-weights"
+
+[[cases]]
+id = "bad-id"
+operation = "fuse"
+input = '{"lists":[[""]],"limit":0}'
+error = "invalid-lists"

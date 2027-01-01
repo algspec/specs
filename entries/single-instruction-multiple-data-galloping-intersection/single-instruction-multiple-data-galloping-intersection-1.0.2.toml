@@ -1,0 +1,675 @@
+[spec]
+format = "1.3"
+format_url = "https://algspec.org/formats/1.3/"
+id = "single-instruction-multiple-data-galloping-intersection"
+version = "1.0.2"
+canonical_url = "https://algspec.org/specs/single-instruction-multiple-data-galloping-intersection-1.0.2.toml"
+title = "SIMD galloping intersection of sorted integer lists"
+summary = "Intersect two sorted unsigned integer arrays. Probe block maxima exponentially across long gaps, then compare all lanes of the first viable block. Select merge or sequential block search when skipping offers little benefit."
+status = "published"
+independent_ai_review = ""
+human_review = ""
+language = "en"
+updated = "2026-12-31"
+change = "Migrated to Algorithm Specification 1.3. Updated publication status and added independent AI and human review date fields. No changes to algorithm behavior."
+authors = ["OpenAI ChatGPT"]
+license = "CC0-1.0"
+origin = "Adapted from the supplied brief and Lemire, Boytsov and Kurz, section 6. This variant uses distinct output, one vector per full block, an explicit safe tail and workload-specific dispatch."
+
+[classification]
+kind = "algorithm"
+domains = ["information-retrieval", "databases", "graph-processing"]
+tasks = ["set-intersection", "posting-list-intersection"]
+techniques = ["exponential-search", "binary-search", "vectorization", "two-pointers"]
+inputs = ["sorted-array", "unsigned-integer"]
+access = ["random-access", "in-memory"]
+execution = ["serial", "simd"]
+properties = ["deterministic", "exact", "offline", "out-of-place"]
+aliases = ["SIMD Galloping Intersection", "SIMD Galloping"]
+tags = ["inverted-index", "sorted-integers", "avx2", "neon"]
+maturity = "established"
+
+[discovery]
+problems = ["Intersect two sorted integer arrays when one list has long gaps", "Filter a large posting list using a selective sorted list of IDs", "Skip ranges of sorted values using SIMD comparisons"]
+search_terms = ["sorted integer intersection", "SIMD set intersection", "galloping search arrays", "posting list intersection algorithm", "vectorized merge intersection"]
+common_applications = ["Search engine inverted index intersection", "Database posting and row ID intersection", "Graph neighbor intersection", "Compressed sorted list filtering"]
+
+[capabilities]
+supports_custom_order = false
+supports_single_pass = true
+requires_known_length = true
+supports_chunked_input = false
+supports_early_output = false
+preserves_input = true
+constant_auxiliary_space = true
+requires_random_access = true
+supports_output_streaming = false
+supports_external_storage = false
+supports_in_place_output = false
+supports_multiplicity = false
+supports_union = false
+supports_intersection = true
+supports_difference = false
+supports_symmetric_difference = false
+supports_intersection_count = false
+supports_disjointness_test = false
+
+[assessment]
+applications = ["Filter a long posting list using the document IDs of a rare term.", "Find common neighbors of vertices with very different degrees.", "Intersect sorted row IDs from database predicates with unequal selectivity."]
+avoid = ["Use merge for forward-only streams. Compressed inputs need a seekable block index or prior decoding.", "Consider bitmap AND for dense sets in a small shared universe.", "Use a multiplicity-aware algorithm when repeated matches must survive."]
+strengths = ["Monotone searches reuse previous progress and can skip large regions without reading every key.", "One equality mask answers membership even when several lanes match."]
+drawbacks = ["Sparse probes can incur cache and translation misses.", "Dense output and balanced inputs often favor sequential scans.", "Full sortedness validation on every call eliminates the sublinear advantage in the longer array."]
+implementation = "moderate"
+difficulty_reason = "The first viable block may serve several queries. Saturated probing, unsigned order, tail boundaries and safe dispatch all affect correctness."
+failure_modes = ["Advancing a whole block after a hit loses subsequent matches.", "Signed ordering skips valid keys above 2147483647.", "Overreading a short final block can fault even if invalid lanes are later masked."]
+supersession = "unknown"
+selection_advice = "Merge completes one forward pass, while sparse galloping uses random access and repeated block probes. Base kernels use O(1) auxiliary words beyond the output; the optional maxima index adds O(q) storage and must be charged separately."
+
+[[relations]]
+kind = "alternative"
+target = "Scalar merge intersection"
+reason = "A two-pointer merge scans both arrays linearly and is simple for short or similar-density lists. Galloping skips long gaps but adds search overhead."
+
+[[relations]]
+kind = "alternative"
+target = "Binary-search intersection"
+reason = "Binary search probes the larger list for every element of the smaller. Galloping locates viable blocks exponentially and uses SIMD inside each block."
+
+[[relations]]
+kind = "alternative"
+target = "Hash set intersection"
+reason = "Hash-based intersection builds or probes a hash table and needs extra memory. This method operates directly on sorted contiguous arrays."
+
+[[relations]]
+kind = "alternative"
+target = "Roaring bitmaps"
+entry = "roaring-bitmaps"
+reason = "Bitmap intersection is attractive for dense sets in a small shared universe. Sorted array galloping avoids bitmap decompression and suits sparse or skewed lists."
+
+[contract]
+inputs = "A and B are finite, zero-based arrays of unsigned 32-bit integers in nondecreasing numeric order, with random access and lengths in elements. Fixtures use JSON arrays named A and B."
+outputs = "Return a fresh array in strictly increasing order containing each integer present in both inputs exactly once."
+preconditions = ["Inputs are sorted and remain readable and unchanged throughout the operation. They may share storage with each other. Use separate output storage.", "The fast path trusts sortedness and the integer domain. Out-of-contract arrays have unspecified results. A checked wrapper may validate once at ingestion."]
+postconditions = ["Output length is at most the smaller input length. Neither input changes.", "Swapping the inputs or changing the selected kernel leaves the result unchanged."]
+errors = ["A checked wrapper rejects unsorted or out-of-domain values as invalid-input. Return resource-exhausted if lengths, byte offsets or output storage exceed capacity. Publish no partial result on failure.", "Lack of a usable vector instruction set selects a scalar path."]
+edge_cases = ["If either input is empty return [] before any element access. If one maximum is strictly smaller than the other minimum return []. Equality at the boundary can be a match.", "Collapse all duplicates, including runs crossing block and tail boundaries. Zero and 4294967295 are valid keys. No sentinel value is reserved.", "A longer input shorter than a vector goes directly to scalar merge."]
+freedom = ["Choose the supported vector width, dispatch policy, allocation strategy and scalar search implementation. These are internal choices with identical set semantics."]
+
+[method]
+state = "Let S be the shorter input (A on equal lengths), T the longer, with lengths m,n. Use W positive 32-bit lanes, q = floor(n/W) full blocks, cursor j = 0 and empty output. Block j covers [jW,(j+1)W). Its maximum E(j) is T[(j+1)W-1] for j < q."
+steps = """
+Check sizes and the empty and disjoint shortcuts. Select one kernel.
+
+MERGE(S[i:m], T[t:n]):
+    While i < m and t < n:
+        x = S[i]
+        Advance i past the entire run of x.
+        While t < n and T[t] < x, increment t.
+        If t = n, return.
+        If T[t] = x, append x once.
+    Return.
+For ordinary merge call MERGE with i = t = 0 and finish.
+
+SEEK(j,x) for galloping:
+    If j = q or E(j) >= x, return j.
+    base = j
+    span = q - base
+    lo = base + 1
+    d = 1
+    While d < span and E(base+d) < x:
+        lo = base + d + 1
+        If d >= span - d, set d = span.
+        Otherwise set d = d + d.
+    hi = base + d
+    While lo < hi:
+        mid = lo + floor((hi-lo)/2)
+        If E(mid) < x, set lo = mid + 1.
+        Otherwise set hi = mid.
+    Return lo.
+
+BLOCK DRIVER:
+    For each first position i of a distinct run in S, in order:
+        x = S[i]
+        For sequential block search, advance j while j < q and E(j) < x.
+        For galloping search, set j = SEEK(j,x) instead.
+        If j = q:
+            MERGE(S[i:m], T[qW:n]) including the current x.
+            Finish.
+        Test membership in T[jW:(j+1)W].
+        If any lane equals x, append x once.
+        Leave j unchanged until the next query.
+    Return output.
+
+VECTOR TEST:
+    Load exactly W elements starting at jW. Compare with broadcast(x).
+    Reduce the equality mask with any-true. The mask needs no lane ordering.
+SCALAR TEST:
+    Use lower_bound for x within the same full block. Test equality only
+    if the returned position is inside the block. Scalar galloping can
+    also use W = 1. Short-circuit every guard before indexing.
+"""
+correctness = """
+Every skipped block ends below the current key, so it cannot contain this
+key or any later one. Exponential probes bound the first viable block
+between lo and hi inclusive, with q a virtual upper bound. Binary search
+preserves this bracket, never reads E(q) and strictly shrinks the interval.
+If the first viable block lacks x, its maximum must exceed x, so all later
+blocks and the tail exceed x too. A hit needs no further search even if
+a duplicate run continues. When j reaches q all possible remaining matches
+are in the tail. Merge stops at the first element at least x or exhaustion.
+Only distinct ascending S keys are tested, proving uniqueness and order.
+Each iteration consumes a run, advances a cursor, increases a bounded probe
+or reduces a finite search interval.
+"""
+pitfalls = ["Check byte-size products before forming pointers. Derive block ends only for j < q and compute the midpoint by subtraction.", "Use unsigned scalar comparisons for block maxima. Equality on raw 32-bit lanes is independent of signedness.", "Use unaligned loads unless alignment is established. A valid unaligned load still requires every byte to be readable.", "Do not sort, validate or materialize all block maxima inside a timed sparse search unless that cost belongs to the deployed operation."]
+optimizations = [
+  "Calibrate per CPU, compiler and layout. Bucket by m, n/m, cache footprint and, when available, distinct-key density and gaps measured in blocks. Use representative held-out lists to choose the lowest repeatable median among merge, sequential SIMD blocks, scalar galloping and SIMD galloping.",
+  "Without a profile favor merge for tiny or similar lengths. For moderate skew and short forward skips try sequential SIMD blocks. For widely spaced probes try galloping. If SIMD is unavailable compare scalar merge and scalar galloping. Keep merge when differences fall within timing noise.",
+  "When prior statistics are absent, sample a bounded prefix during useful work. Track blocks skipped per distinct key and the fraction served by the current block. Switch at a run boundary only when expected savings cover sampling and transition costs. Resume at the next unprocessed S run and the start of the current viable T block.",
+  "For repeated intersections consider a compact maxima index. Charge its O(q) construction and storage separately and invalidate it when T changes."
+]
+implementation_notes = ["AVX2 uses eight lanes with loadu, set1, cmpeq_epi32 and a nonzero movemask_epi8. SSE2 uses four lanes. AArch64 NEON can use vld1q_u32, vdupq_n_u32, vceqq_u32 and vmaxvq_u32. AVX-512F can test a 16-lane equality mask.", "Check processor and operating-system support before executing specialized code. Keep the baseline path free of unsupported instructions.", "The source paper uses different kernels and block sizes. Its crossover ratios are specific to those experiments."]
+example = """
+With W = 4, T = [1,2,4,5, 5,7,8,9, 12,14,15,16, 19,20] and
+S = [4,5,5,14,19], maxima are 5,9,16. Both 4 and 5 use block 0.
+Ignore the second 5. For 14, probe block 1 then block 2 and find 14.
+For 19 the search reaches q = 3. Merge the remaining key with [19,20].
+The output is [4,5,14,19].
+"""
+
+[[invariants]]
+id = "frontier"
+statement = "Every key strictly before the active block or scalar cursor is smaller than the current distinct query. The cursor never retreats within a kernel."
+when = "Immediately before testing a candidate or entering the scalar tail."
+
+[[invariants]]
+id = "output-prefix"
+statement = "The output equals the strictly increasing intersection of all completed S runs with T."
+when = "After each distinct query."
+
+[[operations]]
+id = "intersect"
+behavior = "Run the selected exact kernel on A and B and return their distinct intersection."
+invariants = ["frontier", "output-prefix"]
+
+[complexity]
+symbols = ["m = shorter length", "n = longer length", "u = distinct keys in S", "W = fixed block width", "q = floor(n/W)", "h = output length"]
+model = "Word RAM with constant-time random access and fixed-width vector operations. Sortedness is trusted. Bounds exclude optional preprocessing and include output writes."
+space = "O(1) auxiliary words for the base kernels. Output takes O(h) words or O(m) reserved capacity. An optional maxima index adds O(q) words."
+reason = """
+Merge advances through at most m+n entries. Sequential block search checks
+at most q skipped maxima plus one viable block per query. A gallop advancing
+g blocks uses O(1+log(1+g)) probes. The sum of advances is at most q.
+Concavity of log gives O(m + u log(1+q/u) + W) for nonempty inputs,
+including run skipping and the tail. Scalar binary membership adds at most
+O(u log(W+1)). A checked wrapper adds O(m+n). Fixed W makes all paths
+at most linear in total length.
+"""
+
+[[costs]]
+operation = "intersect"
+best = "O(1) for empty or strictly range-separated inputs before output allocation"
+worst = "O(1 + m + n) across kernels, with O(m + u log(1+q/u) + W) for nonempty fixed-width galloping"
+typical = "Sequential blocks cost O(m + q + W) for fixed width. Galloping depends on actual gaps. Many queries in one block require only a maximum check and membership test each."
+
+[[performance]]
+id = "balanced"
+operation = "intersect"
+basis = "measured"
+workload = "Zero-based i. A[i] = 2i, B[i] = 3i, both lengths 65536. Output 21846."
+environment = "Linux x86-64 virtual environment reporting AMD EPYC 9V74, one unpinned thread, contiguous uint32 arrays. No cache flush or frequency control."
+implementation = "Entry 1.0.0 experimental kernels, GCC 14.2.0, C++20 -O3 -mavx2 -fPIC, W = 8. Scalar galloping uses std::binary_search inside each candidate block."
+protocol = """
+One process run per scenario in a shared session. Check all five kernels
+against NumPy 2.3.5 intersect1d first. Reuse arrays and preallocated output.
+Use the observation order as the initial order, rotating the starting kernel
+by one per round. Discard three warmup rounds. Time one call per kernel
+in each of 15 further rounds using Python perf_counter_ns around ctypes.
+Include call overhead, intersection, output stores and reference deduplication.
+Exclude generation, allocation, validation, dispatch calibration and checking.
+"""
+runs = 1
+date = "2026-12-30"
+expectation = "Regular interleaving favors a sequential merge. The reference had the lowest median."
+bottlenecks = ["Short skips leave little room to amortize probing."]
+sensitivity = "Changing gap distribution at fixed length ratio can change locality substantially. Compare the asymmetric and clustered scenarios before choosing a threshold."
+comparison = "Reference uses C++ std::set_intersection followed by std::unique. Compare median nanoseconds per complete call on the same arrays. Lower is better."
+evidence = "All five output counts and ordered sequences matched the independent NumPy result before timing. Each observation summarizes 15 calls."
+limitations = "One shared virtual host and one run. Samples share cache state. Timings cover forced kernels, excluding adaptive selection. The scalar paths were compiled with AVX2 enabled and may include compiler vectorization."
+
+[[observations]]
+scenario = "balanced"
+metric = "latency"
+unit = "ns"
+statistic = "median"
+value = 52758
+samples = 15
+scope = "Standard-library reference, one complete intersection per sample."
+
+[[observations]]
+scenario = "balanced"
+metric = "latency"
+unit = "ns"
+statistic = "median"
+value = 71616
+samples = 15
+scope = "Scalar merge, one complete intersection per sample."
+
+[[observations]]
+scenario = "balanced"
+metric = "latency"
+unit = "ns"
+statistic = "median"
+value = 79627
+samples = 15
+scope = "Sequential SIMD blocks, one complete intersection per sample."
+
+[[observations]]
+scenario = "balanced"
+metric = "latency"
+unit = "ns"
+statistic = "median"
+value = 234776
+samples = 15
+scope = "Scalar galloping, one complete intersection per sample."
+
+[[observations]]
+scenario = "balanced"
+metric = "latency"
+unit = "ns"
+statistic = "median"
+value = 68911
+samples = 15
+scope = "SIMD galloping, one complete intersection per sample."
+
+[[performance]]
+id = "asymmetric"
+operation = "intersect"
+basis = "measured"
+workload = "Zero-based i. A[i] = 2048i + (i mod 2), length 4096. B[i] = 2i, length 4194304. Output 2048."
+environment = "Linux x86-64 virtual environment reporting AMD EPYC 9V74, one unpinned thread, contiguous uint32 arrays. No cache flush or frequency control."
+implementation = "Entry 1.0.0 experimental kernels, GCC 14.2.0, C++20 -O3 -mavx2 -fPIC, W = 8. Scalar galloping uses std::binary_search inside each candidate block."
+protocol = """
+One process run per scenario in a shared session. Check all five kernels
+against NumPy 2.3.5 intersect1d first. Reuse arrays and preallocated output.
+Use the observation order as the initial order, rotating the starting kernel
+by one per round. Discard three warmup rounds. Time one call per kernel
+in each of 15 further rounds using Python perf_counter_ns around ctypes.
+Include call overhead, intersection, output stores and reference deduplication.
+Exclude generation, allocation, validation, dispatch calibration and checking.
+"""
+runs = 1
+date = "2026-12-30"
+expectation = "SIMD galloping had the lowest median, close to sequential SIMD blocks. Recheck this small margin locally."
+bottlenecks = ["Evenly spaced queries repeatedly cross many cache lines."]
+sensitivity = "Changing gap distribution at fixed length ratio can change locality substantially. Compare the asymmetric and clustered scenarios before choosing a threshold."
+comparison = "Reference uses C++ std::set_intersection followed by std::unique. Compare median nanoseconds per complete call on the same arrays. Lower is better."
+evidence = "All five output counts and ordered sequences matched the independent NumPy result before timing. Each observation summarizes 15 calls."
+limitations = "One shared virtual host and one run. Samples share cache state. Timings cover forced kernels, excluding adaptive selection. The scalar paths were compiled with AVX2 enabled and may include compiler vectorization."
+
+[[observations]]
+scenario = "asymmetric"
+metric = "latency"
+unit = "ns"
+statistic = "median"
+value = 3949903
+samples = 15
+scope = "Standard-library reference, one complete intersection per sample."
+
+[[observations]]
+scenario = "asymmetric"
+metric = "latency"
+unit = "ns"
+statistic = "median"
+value = 2180744
+samples = 15
+scope = "Scalar merge, one complete intersection per sample."
+
+[[observations]]
+scenario = "asymmetric"
+metric = "latency"
+unit = "ns"
+statistic = "median"
+value = 714723
+samples = 15
+scope = "Sequential SIMD blocks, one complete intersection per sample."
+
+[[observations]]
+scenario = "asymmetric"
+metric = "latency"
+unit = "ns"
+statistic = "median"
+value = 828781
+samples = 15
+scope = "Scalar galloping, one complete intersection per sample."
+
+[[observations]]
+scenario = "asymmetric"
+metric = "latency"
+unit = "ns"
+statistic = "median"
+value = 686682
+samples = 15
+scope = "SIMD galloping, one complete intersection per sample."
+
+[[performance]]
+id = "clustered"
+operation = "intersect"
+basis = "measured"
+workload = "Zero-based i. A[i] = 131072 floor(i/64) + (i mod 64), length 4096. B[i] = 2i, length 4194304. Output 2048."
+environment = "Linux x86-64 virtual environment reporting AMD EPYC 9V74, one unpinned thread, contiguous uint32 arrays. No cache flush or frequency control."
+implementation = "Entry 1.0.0 experimental kernels, GCC 14.2.0, C++20 -O3 -mavx2 -fPIC, W = 8. Scalar galloping uses std::binary_search inside each candidate block."
+protocol = """
+One process run per scenario in a shared session. Check all five kernels
+against NumPy 2.3.5 intersect1d first. Reuse arrays and preallocated output.
+Use the observation order as the initial order, rotating the starting kernel
+by one per round. Discard three warmup rounds. Time one call per kernel
+in each of 15 further rounds using Python perf_counter_ns around ctypes.
+Include call overhead, intersection, output stores and reference deduplication.
+Exclude generation, allocation, validation, dispatch calibration and checking.
+"""
+runs = 1
+date = "2026-12-30"
+expectation = "SIMD galloping had the lowest median. Nearby queries reused blocks and only 63 large inter-cluster jumps were needed."
+bottlenecks = ["Sequential kernels cross large empty gaps between clusters."]
+sensitivity = "Changing gap distribution at fixed length ratio can change locality substantially. Compare the asymmetric and clustered scenarios before choosing a threshold."
+comparison = "Reference uses C++ std::set_intersection followed by std::unique. Compare median nanoseconds per complete call on the same arrays. Lower is better."
+evidence = "All five output counts and ordered sequences matched the independent NumPy result before timing. Each observation summarizes 15 calls."
+limitations = "One shared virtual host and one run. Samples share cache state. Timings cover forced kernels, excluding adaptive selection. The scalar paths were compiled with AVX2 enabled and may include compiler vectorization."
+
+[[observations]]
+scenario = "clustered"
+metric = "latency"
+unit = "ns"
+statistic = "median"
+value = 3253686
+samples = 15
+scope = "Standard-library reference, one complete intersection per sample."
+
+[[observations]]
+scenario = "clustered"
+metric = "latency"
+unit = "ns"
+statistic = "median"
+value = 1406092
+samples = 15
+scope = "Scalar merge, one complete intersection per sample."
+
+[[observations]]
+scenario = "clustered"
+metric = "latency"
+unit = "ns"
+statistic = "median"
+value = 531693
+samples = 15
+scope = "Sequential SIMD blocks, one complete intersection per sample."
+
+[[observations]]
+scenario = "clustered"
+metric = "latency"
+unit = "ns"
+statistic = "median"
+value = 23695
+samples = 15
+scope = "Scalar galloping, one complete intersection per sample."
+
+[[observations]]
+scenario = "clustered"
+metric = "latency"
+unit = "ns"
+statistic = "median"
+value = 8863
+samples = 15
+scope = "SIMD galloping, one complete intersection per sample."
+
+[[performance]]
+id = "disjoint"
+operation = "intersect"
+basis = "measured"
+workload = "Zero-based i. A[i] = 2i, B[i] = 2i+1, both lengths 65536. Output 0. Ranges overlap."
+environment = "Linux x86-64 virtual environment reporting AMD EPYC 9V74, one unpinned thread, contiguous uint32 arrays. No cache flush or frequency control."
+implementation = "Entry 1.0.0 experimental kernels, GCC 14.2.0, C++20 -O3 -mavx2 -fPIC, W = 8. Scalar galloping uses std::binary_search inside each candidate block."
+protocol = """
+One process run per scenario in a shared session. Check all five kernels
+against NumPy 2.3.5 intersect1d first. Reuse arrays and preallocated output.
+Use the observation order as the initial order, rotating the starting kernel
+by one per round. Discard three warmup rounds. Time one call per kernel
+in each of 15 further rounds using Python perf_counter_ns around ctypes.
+Include call overhead, intersection, output stores and reference deduplication.
+Exclude generation, allocation, validation, dispatch calibration and checking.
+"""
+runs = 1
+date = "2026-12-30"
+expectation = "The reference led on interleaved misses. Disjoint endpoint ranges would instead trigger constant-time rejection."
+bottlenecks = ["Every query misses but almost no range can be skipped."]
+sensitivity = "Changing gap distribution at fixed length ratio can change locality substantially. Compare the asymmetric and clustered scenarios before choosing a threshold."
+comparison = "Reference uses C++ std::set_intersection followed by std::unique. Compare median nanoseconds per complete call on the same arrays. Lower is better."
+evidence = "All five output counts and ordered sequences matched the independent NumPy result before timing. Each observation summarizes 15 calls."
+limitations = "One shared virtual host and one run. Samples share cache state. Timings cover forced kernels, excluding adaptive selection. The scalar paths were compiled with AVX2 enabled and may include compiler vectorization."
+
+[[observations]]
+scenario = "disjoint"
+metric = "latency"
+unit = "ns"
+statistic = "median"
+value = 70213
+samples = 15
+scope = "Standard-library reference, one complete intersection per sample."
+
+[[observations]]
+scenario = "disjoint"
+metric = "latency"
+unit = "ns"
+statistic = "median"
+value = 96302
+samples = 15
+scope = "Scalar merge, one complete intersection per sample."
+
+[[observations]]
+scenario = "disjoint"
+metric = "latency"
+unit = "ns"
+statistic = "median"
+value = 82411
+samples = 15
+scope = "Sequential SIMD blocks, one complete intersection per sample."
+
+[[observations]]
+scenario = "disjoint"
+metric = "latency"
+unit = "ns"
+statistic = "median"
+value = 233574
+samples = 15
+scope = "Scalar galloping, one complete intersection per sample."
+
+[[observations]]
+scenario = "disjoint"
+metric = "latency"
+unit = "ns"
+statistic = "median"
+value = 147006
+samples = 15
+scope = "SIMD galloping, one complete intersection per sample."
+
+[[performance]]
+id = "dense"
+operation = "intersect"
+basis = "measured"
+workload = "Zero-based i. A[i] = B[i] = i, both lengths 65536 in separate arrays. Output 65536."
+environment = "Linux x86-64 virtual environment reporting AMD EPYC 9V74, one unpinned thread, contiguous uint32 arrays. No cache flush or frequency control."
+implementation = "Entry 1.0.0 experimental kernels, GCC 14.2.0, C++20 -O3 -mavx2 -fPIC, W = 8. Scalar galloping uses std::binary_search inside each candidate block."
+protocol = """
+One process run per scenario in a shared session. Check all five kernels
+against NumPy 2.3.5 intersect1d first. Reuse arrays and preallocated output.
+Use the observation order as the initial order, rotating the starting kernel
+by one per round. Discard three warmup rounds. Time one call per kernel
+in each of 15 further rounds using Python perf_counter_ns around ctypes.
+Include call overhead, intersection, output stores and reference deduplication.
+Exclude generation, allocation, validation, dispatch calibration and checking.
+"""
+runs = 1
+date = "2026-12-30"
+expectation = "The reference led on identical values. SIMD galloping still tests every shorter-list key."
+bottlenecks = ["Stores for every query and repeated tests of the same block."]
+sensitivity = "Changing gap distribution at fixed length ratio can change locality substantially. Compare the asymmetric and clustered scenarios before choosing a threshold."
+comparison = "Reference uses C++ std::set_intersection followed by std::unique. Compare median nanoseconds per complete call on the same arrays. Lower is better."
+evidence = "All five output counts and ordered sequences matched the independent NumPy result before timing. Each observation summarizes 15 calls."
+limitations = "One shared virtual host and one run. Samples share cache state. Timings cover forced kernels, excluding adaptive selection. The scalar paths were compiled with AVX2 enabled and may include compiler vectorization."
+
+[[observations]]
+scenario = "dense"
+metric = "latency"
+unit = "ns"
+statistic = "median"
+value = 63123
+samples = 15
+scope = "Standard-library reference, one complete intersection per sample."
+
+[[observations]]
+scenario = "dense"
+metric = "latency"
+unit = "ns"
+statistic = "median"
+value = 78666
+samples = 15
+scope = "Scalar merge, one complete intersection per sample."
+
+[[observations]]
+scenario = "dense"
+metric = "latency"
+unit = "ns"
+statistic = "median"
+value = 120608
+samples = 15
+scope = "Sequential SIMD blocks, one complete intersection per sample."
+
+[[observations]]
+scenario = "dense"
+metric = "latency"
+unit = "ns"
+statistic = "median"
+value = 592153
+samples = 15
+scope = "Scalar galloping, one complete intersection per sample."
+
+[[observations]]
+scenario = "dense"
+metric = "latency"
+unit = "ns"
+statistic = "median"
+value = 72006
+samples = 15
+scope = "SIMD galloping, one complete intersection per sample."
+
+[[checks]]
+id = "examples"
+operations = ["intersect"]
+kind = "example"
+cases = ["empty","equal","separated","touch","interleaved","runs","tail","shared-block","unsigned","boundary","jump"]
+procedure = "Run each case in both argument orders. Force every supported kernel, including a scalar emulation of W = 4 and 8."
+acceptance = "Match the complete expected array and preserve input bytes."
+
+[[checks]]
+id = "oracle"
+operations = ["intersect"]
+kind = "differential"
+invariants = ["frontier","output-prefix"]
+seed = 71
+procedure = """
+Use NumPy 2.3.5 default_rng(71). Repeat 1000 times. For A then B draw
+length via integers(0,40) then integers(0,300) respectively, drawing each
+array immediately after its length using integers(0,64,size=length).
+Sort and cast to uint32. Compare each forced kernel with numpy.intersect1d
+using its default duplicate handling. Also exercise the unsigned fixture.
+"""
+acceptance = "All returned lengths and values must agree exactly, with no duplicate results."
+
+[[checks]]
+id = "bounds"
+operations = ["intersect"]
+kind = "property"
+procedure = "For each width W and b in 1,2,4,8,16, test lengths bW-1, bW and bW+1. End T immediately before an inaccessible page. Query first and last values, a gap, and duplicates spanning the last full block. Repeat with unaligned starts and memory checking enabled."
+acceptance = "No out-of-bounds access, arithmetic wrap or unsupported instruction. Require equality with the sorted mathematical set intersection."
+
+[[checks]]
+id = "workloads"
+operations = ["intersect"]
+kind = "benchmark"
+procedure = "Recreate the five performance workloads and follow their timing protocols. Compare with the standard-library reference and independent NumPy oracle. For deployment repeat on held-out workloads including the actual dispatcher and record its overhead separately."
+acceptance = "Require exact output agreement before accepting timings. Report per-kernel medians, machine and build settings for all five workloads. Choose thresholds only where repeated runs show a stable advantage."
+
+[[sources]]
+id = "lemire-2016"
+kind = "paper"
+title = "SIMD Compression and the Intersection of Sorted Integers"
+authors = ["Daniel Lemire", "Leonid Boytsov", "Nathan Kurz"]
+year = 2016
+locator = "https://arxiv.org/abs/1401.6399v13"
+note = "Section 6 covers vector block search, galloping, hybrid dispatch and scalar cleanup. The local measurements use the kernels described in this entry."
+
+[[cases]]
+id = "empty"
+operation = "intersect"
+input = '{"A":[],"B":[0]}'
+expected = '[]'
+
+[[cases]]
+id = "equal"
+operation = "intersect"
+input = '{"A":[7],"B":[7]}'
+expected = '[7]'
+
+[[cases]]
+id = "separated"
+operation = "intersect"
+input = '{"A":[1,2],"B":[3,4]}'
+expected = '[]'
+
+[[cases]]
+id = "touch"
+operation = "intersect"
+input = '{"A":[1,2],"B":[2,3]}'
+expected = '[2]'
+
+[[cases]]
+id = "interleaved"
+operation = "intersect"
+input = '{"A":[1,3,5],"B":[2,4,6]}'
+expected = '[]'
+
+[[cases]]
+id = "runs"
+operation = "intersect"
+input = '{"A":[1,1,2,2,2,5],"B":[1,1,2,2,3]}'
+expected = '[1, 2]'
+
+[[cases]]
+id = "tail"
+operation = "intersect"
+input = '{"A":[4,5,5,14,19],"B":[1,2,4,5,5,7,8,9,12,14,15,16,19,20]}'
+expected = '[4, 5, 14, 19]'
+
+[[cases]]
+id = "shared-block"
+operation = "intersect"
+input = '{"A":[2,3,6,7],"B":[0,1,2,3,4,5,6,7]}'
+expected = '[2, 3, 6, 7]'
+
+[[cases]]
+id = "unsigned"
+operation = "intersect"
+input = '{"A":[0,2147483648,4294967295],"B":[0,1,1,2,3,3,4,2147483648,4294967295]}'
+expected = '[0, 2147483648, 4294967295]'
+
+[[cases]]
+id = "boundary"
+operation = "intersect"
+input = '{"A":[7,7,9],"B":[0,1,2,3,4,5,6,7,7,7,9]}'
+expected = '[7, 9]'
+
+[[cases]]
+id = "jump"
+operation = "intersect"
+input = '{"A":[0,63,65,80,82],"B":[0,2,4,6,8,10,12,14,16,18,20,22,24,26,28,30,32,34,36,38,40,42,44,46,48,50,52,54,56,58,60,62,64,66,68,70,72,74,76,78,80,82]}'
+expected = '[0, 80, 82]'

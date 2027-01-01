@@ -1,4 +1,4 @@
-// Implements the AlgSpec 1.1 and 1.2 scalar rules, closed-record checks and reference tables over parsed TOML models.
+// Implements the AlgSpec 1.1–1.3 scalar rules, closed-record checks and reference tables over parsed TOML models.
 // Not responsible for section semantics, catalog policy, snapshots or file inventory.
 // Used by SpecFileValidator while validating one release file.
 const ID_PATTERN = /^[a-z][a-z0-9]*(-[a-z0-9]+)*$/;
@@ -11,6 +11,7 @@ const INT64_MAX = 9223372036854775807n;
 const MAX_INT32_VALUE = 2147483647;
 
 export const statuses = ["draft", "reviewed", "reproduced", "withdrawn"];
+export const statuses13 = ["draft", "published", "withdrawn"];
 export const implementations = ["trivial", "easy", "moderate", "hard", "expert"];
 export const supersessions = ["unknown", "none-known", "partial", "general"];
 export const relationKinds = [
@@ -432,6 +433,45 @@ export function dateValue(table, key, path, findings, file, required, notAfter =
       file,
       `${path}/${key}`,
       `'${key}' must be a quoted Gregorian date in YYYY-MM-DD form.`,
+    );
+    return null;
+  }
+  if (notAfter !== null && isDate(notAfter) && value > notAfter) {
+    findings.error(
+      "date-order",
+      file,
+      `${path}/${key}`,
+      `'${key}' must not exceed spec.updated.`,
+      { expected: `<= ${notAfter}`, actual: value },
+    );
+  }
+  return value;
+}
+
+export function blankDateValue(table, key, path, findings, file, required, notAfter = null) {
+  if (!Object.hasOwn(table, key)) {
+    if (required) {
+      findings.error("missing-field", file, `${path}/${key}`, `Missing required field '${key}'.`);
+    }
+    return null;
+  }
+  const value = table[key];
+  if (typeof value !== "string") {
+    findings.error(
+      "invalid-type",
+      file,
+      `${path}/${key}`,
+      `'${key}' must be a string.`,
+    );
+    return null;
+  }
+  if (value === "") return "";
+  if (!isDate(value)) {
+    findings.error(
+      "invalid-date",
+      file,
+      `${path}/${key}`,
+      `'${key}' must be empty or a quoted Gregorian date in YYYY-MM-DD form.`,
     );
     return null;
   }

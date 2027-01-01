@@ -1,0 +1,432 @@
+[spec]
+format = "1.3"
+format_url = "https://algspec.org/formats/1.3/"
+id = "standard-ribbon-filter"
+version = "1.0.2"
+canonical_url = "https://algspec.org/specs/standard-ribbon-filter-1.0.2.toml"
+title = "Standard Ribbon filter for static approximate membership"
+summary = "Represent a set by solving narrow bands of XOR equations. Each query combines selected cells from one contiguous interval and compares the result with a fingerprint."
+status = "published"
+independent_ai_review = ""
+human_review = ""
+language = "en"
+updated = "2026-12-31"
+change = "Migrated to Algorithm Specification 1.3. Updated publication status and added independent AI and human review date fields. No changes to algorithm behavior."
+authors = ["OpenAI ChatGPT"]
+license = "CC0-1.0"
+origin = """
+Based on Standard Ribbon by Peter C. Dillinger and Stefan Walzer.
+This entry fixes a mixer, a zero choice for free variables and a retry
+policy for reproducible implementations. It does not specify the RocksDB
+file format, Homogeneous Ribbon or Balanced Ribbon.
+"""
+
+[classification]
+kind = "data-structure"
+domains = ["databases", "information-retrieval"]
+tasks = ["approximate-membership", "candidate-filtering"]
+techniques = ["banded-matrix", "gaussian-elimination", "back-substitution", "hashing"]
+inputs = ["sequence", "unsigned-integer"]
+access = ["in-memory", "random-access"]
+execution = ["serial"]
+properties = ["randomized", "approximate", "offline", "immutable"]
+aliases = ["Standard Ribbon", "Ribbon filter"]
+tags = ["static-set", "fingerprints", "linear-system"]
+resources = ["memory", "storage", "latency"]
+maturity = "established"
+
+[discovery]
+problems = ["Store a fixed set in very compact space using linear equations", "Avoid disk reads for absent keys in immutable data blocks", "Build a static filter smaller than a Bloom filter without querying a mutable structure"]
+search_terms = ["ribbon filter", "static set filter linear algebra", "xor filter with gaussian elimination", "compact immutable membership filter", "banded matrix filter"]
+common_applications = ["SST and sorted run filters", "Archived text segment trigram screening", "Storage engine Bloom filter replacement", "Static key set membership in memory"]
+
+[capabilities]
+supports_insertion = false
+supports_deletion = false
+supports_incremental_construction = false
+false_positives = true
+false_negatives = false
+requires_original_keys = false
+supports_merge = false
+supports_error_target = false
+supports_failure_probability_target = false
+supports_seeded_replay = true
+supports_batch_queries = false
+supports_repeated_queries = true
+supports_bulk_build = true
+supports_batch_updates = false
+supports_capacity_growth = false
+supports_concurrent_reads = true
+supports_concurrent_writes = false
+supports_concurrent_read_write = false
+
+[assessment]
+applications = [
+  "Avoid disk reads for absent keys in sealed sorted runs where many filters share a memory budget.",
+  "Reject archived text segments missing a required trigram. Verify surviving candidates against the original text."
+]
+avoid = [
+  "Use a mutable filter when individual keys must be added or removed after publication.",
+  "Prefer a cheaper builder for short-lived runs when rebuilds dominate memory savings.",
+  "Keep an exact index when a positive must prove membership or enumerate matching records."
+]
+strengths = ["The final array stores no keys or pivot metadata.", "The selected cells for one query lie within a bounded contiguous region."]
+drawbacks = ["Construction needs temporary pivot storage and can require retries.", "An equation can travel far beyond its original band during elimination.", "A narrow band can cause frequent failures as the set grows."]
+implementation = "moderate"
+difficulty_reason = "Each elimination must preserve column alignment and the right-hand side. A vanishing row has two possible meanings."
+failure_modes = ["Ignoring a contradiction can produce false negatives.", "Using a failed attempt's seed at lookup changes the equations.", "A changed input encoding can hide existing keys."]
+supersession = "unknown"
+selection_advice = "Measure build retries, peak builder memory and query CPU at the same observed false-positive rate. Budget for simultaneous builders and the lifetime of the published filters."
+
+[[relations]]
+kind = "alternative"
+target = "Blocked Bloom filter"
+reason = "Blocked Bloom filters allow incremental insertion. Standard Ribbon spends more work during construction to reduce the permanent bit budget."
+sources = ["rocksdb"]
+
+[[relations]]
+kind = "alternative"
+target = "Binary fuse filter"
+entry = "binary-fuse-filter"
+reason = "Binary fuse filters peel sparse equations with a few probes. Ribbon eliminates overlapping bands and can solve consistent systems even without a degree-one cell."
+
+[contract]
+inputs = """
+Build takes a finite replayable sequence of unsigned 64-bit keys, m solution
+cells, band width w in cells, fingerprint width r in bits and attempt limit A.
+May-contain takes a published filter and one unsigned 64-bit key. Use zero-based
+indices. Equal integers identify the same key regardless of multiplicity.
+"""
+outputs = "Build returns an empty marker or (m,w,r,s,Z) for the first successful seed s. May-contain returns a Boolean. A fixed input and seed stream determine the logical result."
+preconditions = ["Keep the sequence stable across retries. Supply the same external key encoding for build and query.", "Query only an intact completed filter."]
+postconditions = ["Every input key probes true after success. A negative excludes membership.", "The input is unchanged. Queries do not mutate the filter. No temporary rows are needed after publication."]
+errors = [
+  "First reject invalid dimensions or attempt limit with invalid-configuration. Reject noninteger or out-of-range keys with invalid-key before seeding or querying.",
+  "On unrepresentable sizes or allocation failure return resource-limit. On seed source failure return seed-unavailable.",
+  "After A contradictory attempts return construction-failed. Publish no partial result on any error."
+]
+edge_cases = ["An empty input yields an always-negative marker without drawing a seed.", "Duplicate equations are harmless. Identical coefficients with different targets cause a contradiction.", "Zero is a valid key, fingerprint and cell value.", "When m = w all bands start at zero. Even more equations than cells can be consistent, so equation count alone does not decide success."]
+freedom = ["Choose physical packing, temporary storage and equivalent scalar or vector operations. Preserve the row mapping, seed order and logical solution."]
+randomness = "Draw an independent uniform unsigned 64-bit seed per attempt. Tests may supply a replay stream. All subsequent computation is deterministic. The mixer approximates independent draws for ordinary inputs."
+accuracy = """
+For a nonempty completed filter, condition on Z and a nonmember's band
+and mask. Exactly one r-bit target passes. If that target is independent
+and uniform, the false-positive probability is 2^(-r). The specified
+mixer is deterministic and this independence is a model. Repeated queries
+give the same answer. Biased workloads and upstream key collisions can
+increase the observed rate. Member correctness requires no hash assumption.
+"""
+
+[[parameters]]
+id = "cells"
+type = "integer"
+meaning = "m solution cells. Require m >= w. Extra cells reduce pressure on the solver at a cost of r bits each."
+min = 1
+guidance = "For 8192 distinct keys try m = 9216 with w = 128. Measure failures over many seeds before tightening the budget. Increase m or w if retries dominate."
+
+[[parameters]]
+id = "band"
+type = "integer"
+meaning = "w consecutive cells available to each initial equation. This profile uses up to two 64-bit coefficient words."
+min = 1
+max = 128
+default = 128
+guidance = "Reduce w for small filters when m < 128. Narrow bands reduce query work but increase the risk of local constraints becoming inconsistent."
+
+[[parameters]]
+id = "width"
+type = "integer"
+meaning = "r bits per solution cell and target fingerprint."
+min = 1
+max = 32
+default = 8
+guidance = "For desired probability e in (0,1), choose ceil(log2(1/e)) if in range. Account for padding if the implementation rounds up to whole bytes."
+
+[[parameters]]
+id = "attempts"
+type = "integer"
+meaning = "A bounds the total number of seed trials, including the initial attempt."
+min = 1
+default = 32
+
+[method]
+state = """
+Z contains m r-bit cells. A temporary array T has one slot per possible
+pivot index. An occupied slot i stores a w-bit coefficient mask c with
+bit zero set and an r-bit target b. Bit j denotes column i+j. A zero
+mask marks an empty slot. For every occupied row the XOR of Z[i+j] over
+its set bits j must equal b. XOR of cells solves r binary systems at once.
+"""
+steps = """
+1. Validate the configuration and keys. Return the empty marker for zero
+keys. For each nonempty attempt draw s and clear all pivot slots.
+
+2. Define U = 2^64. All shifts are logical. For 0 <= z < U define mix(z):
+    z = ((z XOR (z >> 30)) * 0xbf58476d1ce4e5b9) mod U
+    z = ((z XOR (z >> 27)) * 0x94d049bb133111eb) mod U
+    return z XOR (z >> 31)
+For key x compute h = mix(x XOR s). For t = 0,1,2,3 compute
+    a[t] = mix((h + t * 0x9e3779b97f4a7c15) mod U)
+The initial equation is
+    i = floor(a[0] * (m-w+1) / U) using the full product
+    c = ((a[1] + U*a[2]) mod 2^w) OR 1
+    b = a[3] mod 2^r
+The first coefficient is always one. The other w-1 bits select additional cells.
+
+3. For each key in input order generate its initial equation. Repeat:
+    If T[i] is empty, store (c,b) there and finish this key.
+    Otherwise read (d,y) from T[i] without modifying it.
+    Set c = c XOR d and b = b XOR y.
+    If c = 0 and b = 0, finish this redundant key.
+    If c = 0 and b != 0, abandon the entire attempt.
+    Otherwise let k be the number of trailing zero bits in c.
+    Set i = i+k and c = c >> k, then repeat with the new pivot.
+After a contradiction restart at step 1 with fresh state and the next
+seed if budget remains. Otherwise return construction-failed.
+
+4. After all keys succeed, visit i from m-1 down through 0.
+If T[i] is empty set Z[i] = 0. Otherwise read (c,b) from T[i] and
+set Z[i] = b XOR the XOR of Z[i+j] for each set bit j > 0 of c.
+Publish (m,w,r,s,Z). Release T.
+
+5. To query, validate x. Return false for the empty marker. Regenerate
+the original (i,c,b) from step 2 with the published seed. XOR Z[i+j]
+for every set bit j of c, including bit zero. Return true exactly when
+the result equals b.
+"""
+correctness = """
+XORing a stored equation into the incoming one preserves their joint
+solutions because the stored equation remains available. Both have
+coefficient one at the pivot, so it cancels. A zero residual is either
+an identity or a contradiction according to its target. Otherwise shifting
+past the canceled columns and advancing the base by the same distance
+preserves the absolute columns. XOR cannot introduce any out-of-range
+column. Each collision that continues strictly increases the pivot index,
+so elimination terminates even if it travels beyond the original band.
+
+Each retained equation has a distinct lowest column. In descending order
+all higher cells it references have been assigned. Setting free cells to
+zero and solving each pivot enforces every retained equation and therefore
+every original equation. Lookup evaluates that original equation. The
+finite retry budget guarantees termination even if no attempt succeeds.
+"""
+pitfalls = [
+  "Test for a zero mask before counting trailing zeros. Never shift by a full machine word without handling that case.",
+  "A shifted pivot can exceed m-w. Only set bits designate valid cells. A blind w-cell load at such a pivot can overrun Z.",
+  "Retain the successful seed and use the original query mask. Reduced rows belong only to the builder.",
+  "Use wide arithmetic for range reduction and allocation sizes. Apply unsigned wraparound only where specified."
+]
+optimizations = [
+  "Enumerate set bits by counting trailing zeros and clearing the lowest set bit with c AND (c-1).",
+  "Store masks and targets separately to avoid padding. After elimination, overwrite targets in descending order with solved values, zeroing free cells.",
+  "For lookup-heavy workloads consider a bit-sliced layout. Evaluate each result bit by parity of the selected bits in its plane. Handle unaligned bands crossing word boundaries."
+]
+example = """
+With m=8, w=4, r=8, seed 0, keys 0 and 6 both start at 0 with mask
+15. Their targets are 79 and 98. Elimination leaves mask 0 and target
+45, forcing a retry. Repeating key 0 instead leaves mask 0 and target
+0, so it adds no constraint. With seed 1 the pair [0,6] yields
+Z = [0,0,247,80,0,0,0,0].
+"""
+
+[[invariants]]
+id = "band"
+statement = "Every occupied slot i has a nonzero mask below 2^w with bit zero set. Each set bit j satisfies i+j < m."
+when = "After each stored pivot."
+
+[[invariants]]
+id = "equivalence"
+statement = "The stored equations and any current residual have exactly the same solutions as the original equations processed so far in this attempt."
+when = "During elimination before discarding a contradictory attempt."
+
+[[invariants]]
+id = "solution"
+statement = "All processed pivot equations hold. At publication every original member equation holds."
+when = "After each descending assignment and throughout the published lifetime."
+
+[[operations]]
+id = "build"
+behavior = "Construct an immutable filter by bounded seeded elimination and descending substitution, or report failure."
+invariants = ["band", "equivalence", "solution"]
+
+[[operations]]
+id = "may-contain"
+behavior = "Evaluate the queried key's original equation using the completed filter."
+invariants = ["solution"]
+
+[complexity]
+symbols = ["n = number of input occurrences", "m = solution cells", "w = band width", "r = cell bits", "A = attempt limit", "C = occupied pivot encounters in one attempt"]
+model = "Fixed-width word RAM. A mask fits in two 64-bit words. XOR, shifts, trailing-zero count and cell access take constant time. Enumerate only set bits."
+space = "Packed solution m*r bits plus constant metadata. Packed pivots m*(w+r) bits and optionally a separate solution during construction. Excludes replayable input and padding."
+reason = "Each key visits at most m pivots per trial. Clearing requires m slots. Back substitution examines up to w coefficients per occupied slot. Lookup touches only the original band."
+
+[[costs]]
+operation = "build"
+worst = "O(A*(m+n*m) + m*w) for a nonempty build"
+typical = "O(m+n+C) per attempted elimination plus O(m+min(n,m)*w) for the single successful substitution. Near-linear behavior requires bounded average collision chains and retry count at fixed w."
+expected = "If independent trials succeed with probability p > 0, the expected attempts are (1-(1-p)^A)/p. With p = 0 all A attempts fail."
+
+[[costs]]
+operation = "may-contain"
+worst = "O(w), bounded by 128 selected cells in this profile"
+typical = "One forced cell plus (w-1)/2 additional cells on average for independent unbiased optional mask bits."
+auxiliary = "O(1) words."
+
+[[performance]]
+id = "builder"
+operation = "build"
+basis = "analytical"
+workload = "8192 distinct keys, m=9216, w=128, r=8. One successful attempt."
+environment = "Single CPU thread, separate contiguous arrays for 128-bit masks, byte targets and byte solution."
+expectation = "Reserve 162 KiB during construction and retain 9 KiB afterward. At this size pivot arrays may fit in private cache. Long pivot chains still serialize the work."
+bottlenecks = ["Dependent pivot reads, clearing on retry and reverse substitution."]
+sensitivity = "At fixed w reducing m saves permanent bytes but can increase collision chains and retries. Larger sets may require more slack."
+comparison = "An ordinary streaming Bloom builder can update its final bitset directly without a pivot array."
+evidence = "9216*(16+1+1) = 165888 bytes. Final payload is 9216*8/8192 = 9 bits per key, 12.5% above the idealized 8-bit baseline at probability 1/256."
+limitations = "Excludes input, metadata, allocation overhead and alignment. The calculation predicts neither build time nor success probability."
+
+[[performance]]
+id = "rocksdb-builder"
+operation = "build"
+basis = "published"
+workload = "RocksDB SST filter construction, 128-bit Ribbon versus Bloom. The cited temporary-memory comparison does not specify the number of keys."
+environment = "RocksDB implementation described in December 2021. Hardware, concurrency and allocator details for this estimate are unspecified."
+expectation = "RocksDB reports approximately 230 temporary bits per key for Ribbon. Concurrent table builders can make this a significant memory expense."
+bottlenecks = ["Temporary construction memory across active builders."]
+sensitivity = "The tradeoff improves when many long-lived completed filters share the budget and only a few builds run simultaneously."
+comparison = "The same RocksDB account estimates about 75 temporary bits per key for Bloom."
+evidence = "RocksDB article, Ribbon filter development and implementation, temporary-memory comparison. Divide reported bits per key by eight."
+limitations = "Approximate production implementation figures. These include different implementation choices from the packed arrays above."
+sources = ["rocksdb"]
+
+[[performance]]
+id = "lookup"
+operation = "may-contain"
+basis = "analytical"
+workload = "One million independent absent queries across many completed filters with w=128, r=8 and approximately 9 bits per key."
+environment = "One CPU thread with 64-byte cache lines. Each filter stores one byte per cell. Aggregate working set exceeds last-level cache."
+expectation = "The scalar loop selects about 64.5 cells on average in a region spanning two or three lines. Expect about 3906 exact checks after false positives."
+bottlenecks = ["Cold line fills and the dependent bit enumeration loop."]
+sensitivity = "At r=16 the byte span doubles and the ideal expected false positives drop to about 15 per million. Hot filters emphasize arithmetic costs."
+comparison = "An aligned 32-byte split-block Bloom filter confines its payload probes to one 64-byte line. Compare retained sizes at the same observed error rate."
+evidence = "1+127/2 selected cells. A contiguous 128-byte band intersects two aligned lines or three if misaligned. Expected positives are 1000000/256."
+limitations = "Counts describe the independent fingerprint model and address span. They are not timing or cache-miss measurements."
+
+[[observations]]
+scenario = "builder"
+metric = "memory"
+unit = "bytes"
+statistic = "capacity"
+value = 165888
+scope = "Three payload arrays alive simultaneously during substitution."
+
+[[observations]]
+scenario = "rocksdb-builder"
+metric = "memory"
+unit = "bytes/item"
+statistic = "single"
+value = 28.75
+scope = "Approximate temporary bytes per key for the RocksDB 128-bit Ribbon builder, converted from 230 bits."
+
+[[observations]]
+scenario = "rocksdb-builder"
+metric = "memory"
+unit = "bytes/item"
+statistic = "single"
+value = 9.375
+scope = "Approximate temporary bytes per key for the RocksDB Bloom builder, converted from 75 bits."
+
+[[checks]]
+id = "fixtures"
+operations = ["build", "may-contain"]
+kind = "example"
+cases = ["empty", "invalid", "redundant", "conflict", "retry", "shift", "member", "miss", "false-positive"]
+procedure = "Use m=8,w=4,r=8 and seeds=[0] unless specified. A equals the seed list length. Compare the build seed and cells or error. If x is present build first and compare only the query result."
+acceptance = "All exact results match. Failed attempts publish nothing and the empty marker consumes no seed."
+
+[[checks]]
+id = "dense"
+operations = ["build", "may-contain"]
+kind = "differential"
+invariants = ["band", "equivalence", "solution"]
+procedure = "For each subset of 0 through 7 in ascending key order, m=8, r=8, each w in {1,4,8} and each single seed in {0,1}, expand masks to full rows c shifted left by i. Solve by ordinary elimination using the lowest set column as pivot, with free cells zero. Probe keys 0 through 15 after success."
+acceptance = "Match consistency, logical solution and query values. All members pass. Empty input produces the empty marker."
+
+[[checks]]
+id = "distribution"
+operations = ["build", "may-contain"]
+kind = "statistical"
+seed = 42
+procedure = "Use seed 42 directly, A=1, m=9216, w=128 and r=8. Build keys 0 through 8191. Probe every member and then every integer from 8192 through 108191 inclusive."
+acceptance = "Build succeeds with no false negatives and exactly 369 positives in 100000 absent probes. This fixed regression lies within five binomial standard deviations of 390.625 under the ideal model. It cannot establish independence."
+
+[[cases]]
+id = "empty"
+operation = "may-contain"
+input = '{"keys":[],"x":0}'
+expected = 'false'
+
+[[cases]]
+id = "invalid"
+operation = "build"
+input = '{"keys":[1],"m":3}'
+error = "invalid-configuration"
+
+[[cases]]
+id = "redundant"
+operation = "build"
+input = '{"keys":[0,0]}'
+expected = '{"seed":0,"cells":[79,0,0,0,0,0,0,0]}'
+
+[[cases]]
+id = "conflict"
+operation = "build"
+input = '{"keys":[0,6]}'
+error = "construction-failed"
+
+[[cases]]
+id = "retry"
+operation = "build"
+input = '{"keys":[0,6],"seeds":[0,1]}'
+expected = '{"seed":1,"cells":[0,0,247,80,0,0,0,0]}'
+
+[[cases]]
+id = "shift"
+operation = "build"
+input = '{"keys":[0,1,2,3,4,5]}'
+expected = '{"seed":0,"cells":[226,10,167,0,73,173,44,0]}'
+
+[[cases]]
+id = "member"
+operation = "may-contain"
+input = '{"keys":[0,1,2,3,4,5],"x":5}'
+expected = 'true'
+
+[[cases]]
+id = "miss"
+operation = "may-contain"
+input = '{"keys":[0,1,2,3,4,5],"x":6}'
+expected = 'false'
+
+[[cases]]
+id = "false-positive"
+operation = "may-contain"
+input = '{"keys":[0,1,2,3,4,5],"x":16}'
+expected = 'true'
+
+[[sources]]
+id = "paper"
+kind = "paper"
+title = "Ribbon filter: practically smaller than Bloom and Xor"
+authors = ["Peter C. Dillinger", "Stefan Walzer"]
+year = 2021
+locator = "https://arxiv.org/abs/2103.02515"
+note = "Sections 2 and 3 explain static retrieval and banded elimination. The replay mapping and fixtures are specific to this entry."
+
+[[sources]]
+id = "rocksdb"
+kind = "article"
+title = "Ribbon Filter"
+year = 2021
+locator = "https://rocksdb.org/blog/2021/12/29/ribbon-filter.html"
+note = "Production tradeoffs and temporary builder memory estimates in the section on development and implementation."

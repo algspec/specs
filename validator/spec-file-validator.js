@@ -1,4 +1,4 @@
-// Validates one AlgSpec 1.1 or 1.2 TOML release against the declared closed schema and cross-record rules.
+// Validates one AlgSpec 1.1, 1.2 or 1.3 TOML release against the declared closed schema and cross-record rules.
 // Not responsible for catalog selection, byte inventory or generated routes.
 // Called by Program for each entry file discovered in a collection.
 import { createHash } from "node:crypto";
@@ -9,6 +9,7 @@ import { parse as parseToml, TomlError } from "smol-toml";
 import { JsonSyntaxError, inspectJson } from "./strict-json.js";
 import {
   addUnique,
+  blankDateValue,
   boolValue,
   checkKinds,
   checkKeys,
@@ -34,6 +35,7 @@ import {
   sourceKinds,
   statistics,
   statuses,
+  statuses13,
   stringValue,
   supersessions,
   tableValue,
@@ -45,6 +47,7 @@ const EXPECTED_FORMATS = {
   "1.0": null,
   "1.1": "https://algspec.org/formats/1.1/",
   "1.2": "https://algspec.org/formats/1.2/",
+  "1.3": "https://algspec.org/formats/1.3/",
 };
 const LEGACY_10_FORMAT_URL = "https://algspec.org/formats/1.0/";
 const CANONICAL_PREFIX = "https://algspec.org/specs/";
@@ -110,6 +113,26 @@ const specKeys = [
   "change",
   "withdrawal",
 ];
+const specKeys13 = [
+  "format",
+  "format_url",
+  "id",
+  "version",
+  "canonical_url",
+  "title",
+  "summary",
+  "status",
+  "independent_ai_review",
+  "human_review",
+  "language",
+  "updated",
+  "authors",
+  "license",
+  "origin",
+  "maintainers",
+  "change",
+  "withdrawal",
+];
 const specRequired = [
   "format",
   "format_url",
@@ -118,6 +141,22 @@ const specRequired = [
   "title",
   "summary",
   "status",
+  "language",
+  "updated",
+  "authors",
+  "license",
+  "origin",
+];
+const specRequired13 = [
+  "format",
+  "format_url",
+  "id",
+  "version",
+  "title",
+  "summary",
+  "status",
+  "independent_ai_review",
+  "human_review",
   "language",
   "updated",
   "authors",
@@ -384,13 +423,20 @@ function validate(fullPath, collectionRoot, findings, forPublication) {
   const rawFormat =
     rawSpec !== null && Object.hasOwn(rawSpec, "format") ? rawSpec.format : null;
   const edition =
-    rawFormat === "1.0" ? "1.0" : rawFormat === "1.1" ? "1.1" : "1.2";
+    rawFormat === "1.0"
+      ? "1.0"
+      : rawFormat === "1.1"
+        ? "1.1"
+        : rawFormat === "1.3"
+          ? "1.3"
+          : "1.2";
+  const supportsDiscovery = edition === "1.2" || edition === "1.3";
   checkKeys(
     root,
     "",
     findings,
     relativePath,
-    edition === "1.2" ? rootKeys12 : rootKeys,
+    supportsDiscovery ? rootKeys12 : rootKeys,
     rootRequired,
   );
   const identity = validateSpec(root, relativePath, fileName, findings, forPublication, edition);
@@ -408,7 +454,7 @@ function validate(fullPath, collectionRoot, findings, forPublication) {
   }
 
   const classification = validateClassification(root, relativePath, findings);
-  if (edition === "1.2") validateDiscoveryAndCapabilities(root, relativePath, findings);
+  if (supportsDiscovery) validateDiscoveryAndCapabilities(root, relativePath, findings);
   const relationSources = validateAssessmentAndRelations(
     root,
     relativePath,
@@ -439,7 +485,7 @@ function validate(fullPath, collectionRoot, findings, forPublication) {
     classification.execution,
   );
   validateSources(root, relativePath, findings, relationSources);
-  validateReviews(root, relativePath, findings, identity);
+  validateReviews(root, relativePath, findings, identity, edition);
 
   const sha256 = createHash("sha256").update(bytes).digest("hex");
   return {
@@ -458,11 +504,15 @@ function validateSpec(root, file, fileName, findings, forPublication, edition) {
   const editionSpecKeys =
     edition === "1.0"
       ? specKeys.filter((key) => key !== "format_url" && key !== "canonical_url")
-      : specKeys;
+      : edition === "1.3"
+        ? specKeys13
+        : specKeys;
   const editionSpecRequired =
     edition === "1.0"
       ? specRequired.filter((key) => key !== "format_url")
-      : specRequired;
+      : edition === "1.3"
+        ? specRequired13
+        : specRequired;
   checkKeys(spec, "spec", findings, file, editionSpecKeys, editionSpecRequired);
 
   const expectedFormatUrl = EXPECTED_FORMATS[edition];
@@ -502,7 +552,15 @@ function validateSpec(root, file, fileName, findings, forPublication, edition) {
       { actual: version },
     );
   }
-  const status = enumValue(spec, "status", "spec", findings, file, true, statuses);
+  const status = enumValue(
+    spec,
+    "status",
+    "spec",
+    findings,
+    file,
+    true,
+    edition === "1.3" ? statuses13 : statuses,
+  );
   const title = stringValue(spec, "title", "spec", findings, file, true, true);
   if (title !== null && ([...title].length < 1 || [...title].length > 160)) {
     findings.error(
@@ -531,6 +589,10 @@ function validateSpec(root, file, fileName, findings, forPublication, edition) {
     );
   }
   const updated = dateValue(spec, "updated", "spec", findings, file, true);
+  if (edition === "1.3") {
+    blankDateValue(spec, "independent_ai_review", "spec", findings, file, true, updated);
+    blankDateValue(spec, "human_review", "spec", findings, file, true, updated);
+  }
   lineArray(spec, "authors", "spec", findings, file, true);
   if (Object.hasOwn(spec, "maintainers")) {
     lineArray(spec, "maintainers", "spec", findings, file, false);
@@ -822,7 +884,8 @@ function validateAssessmentAndRelations(root, file, findings, edition, identity)
   const records = recordArray(root, "relations", "", findings, file, false) ?? [];
   const seen = new Set();
   const seenEntry = new Set();
-  const allowedRelationKinds = edition === "1.2" ? relationKinds12 : relationKinds;
+  const supportsDiscovery = edition === "1.2" || edition === "1.3";
+  const allowedRelationKinds = supportsDiscovery ? relationKinds12 : relationKinds;
   let supersededByCount = 0;
   let index = 0;
   for (const relation of records) {
@@ -891,7 +954,7 @@ function validateAssessmentAndRelations(root, file, findings, edition, identity)
     if (
       kind !== null &&
       entry !== null &&
-      edition === "1.2" &&
+      supportsDiscovery &&
       !addUnique(seenEntry, `${kind}\u0000${entry}`)
     ) {
       findings.error(
@@ -908,7 +971,7 @@ function validateAssessmentAndRelations(root, file, findings, edition, identity)
     ) {
       findings.error("duplicate-relation", file, path, "Duplicate relation kind and target pair.");
     }
-    if (edition === "1.2" && kind === "compared-with" && !Object.hasOwn(relation, "sources")) {
+    if (supportsDiscovery && kind === "compared-with" && !Object.hasOwn(relation, "sources")) {
       findings.error(
         "missing-field",
         file,
@@ -2022,7 +2085,7 @@ function validateSources(root, file, findings, referenced) {
   }
 }
 
-function validateReviews(root, file, findings, identity) {
+function validateReviews(root, file, findings, identity, edition) {
   const records = recordArray(root, "reviews", "", findings, file, false);
   const ids = new Set();
   const allChecks = Array.isArray(root.checks)
@@ -2108,7 +2171,10 @@ function validateReviews(root, file, findings, identity) {
       }
     }
   }
-  if (identity.status === "reviewed" || identity.status === "reproduced") {
+  if (
+    edition !== "1.3" &&
+    (identity.status === "reviewed" || identity.status === "reproduced")
+  ) {
     if (passingEditorialIndependent === 0) {
       findings.error(
         "missing-review",

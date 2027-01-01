@@ -1,0 +1,421 @@
+[spec]
+format = "1.3"
+format_url = "https://algspec.org/formats/1.3/"
+id = "minhash-with-locality-sensitive-hashing"
+version = "1.0.2"
+canonical_url = "https://algspec.org/specs/minhash-with-locality-sensitive-hashing-1.0.2.toml"
+title = "MinHash with Locality-Sensitive Hashing"
+summary = "Find near-duplicate documents by indexing bands of MinHash signatures. Compare original shingle sets only for pairs sharing a band. Exact Jaccard verification removes false matches, while banding can miss qualifying pairs."
+status = "published"
+independent_ai_review = ""
+human_review = ""
+language = "en"
+updated = "2026-12-31"
+change = "Migrated to Algorithm Specification 1.3. Updated publication status and added independent AI and human review date fields. No changes to algorithm behavior."
+authors = ["AlgSpec contributors"]
+license = "CC0-1.0"
+origin = "Combines Broder's document resemblance method with banded locality-sensitive hashing as described in Mining of Massive Datasets, chapter 3. This profile fixes shingling, row hash framing, empty-set behavior and index maintenance for reproducible results."
+
+[classification]
+kind = "algorithm"
+domains = ["information-retrieval", "data-cleaning", "document-processing"]
+tasks = ["near-duplicate-detection", "similarity-join", "candidate-generation"]
+techniques = ["minhash", "locality-sensitive-hashing", "shingling", "jaccard-similarity"]
+inputs = ["text-documents", "sets"]
+access = ["in-memory", "random-access"]
+execution = ["serial"]
+properties = ["randomized", "approximate", "mutable", "incremental"]
+aliases = ["MinHash LSH", "Banded MinHash", "MinHash with LSH"]
+tags = ["deduplication", "document-resemblance", "set-similarity"]
+resources = ["cpu", "memory", "latency"]
+maturity = "established"
+
+[discovery]
+problems = ["Find near-duplicate documents without comparing every pair", "Detect overlapping or copied text across a large document collection", "Generate candidate similar pairs before exact set comparison"]
+search_terms = ["document similarity search", "near duplicate detector", "minhash lsh deduplication", "jaccard similarity candidate generation", "shingle set similarity"]
+common_applications = ["Web crawl and corpus deduplication", "Plagiarism and document overlap screening", "Support ticket or article similarity grouping", "Near-duplicate cleanup in data pipelines"]
+
+[assessment]
+applications = [
+  "Identify candidate copies of articles and manuals when a small fraction of qualifying pairs may be missed.",
+  "Maintain a collection of document revisions and locate pairs with high literal overlap.",
+  "Reduce expensive set intersections in collections dominated by unrelated documents."
+]
+avoid = [
+  "Workflows requiring every qualifying pair. Use exhaustive comparison or a proven complete filter.",
+  "Paraphrase detection where equivalent ideas can be expressed with different words.",
+  "Searching for a short passage inside a long document. The large union can make Jaccard similarity small even with perfect containment."
+]
+strengths = [
+  "Unrelated documents can be excluded without inspecting their full sets pairwise.",
+  "Multiple matching bands lead to one exact comparison per unordered pair.",
+  "The final intersection and union make each reported match auditable."
+]
+drawbacks = [
+  "Each distinct shingle needs one score per signature row. On small collections this can exceed the cost of exhaustive comparison.",
+  "Shared templates and identical documents can cause quadratic bucket work.",
+  "Verification requires lossless sets or the ability to reconstruct them.",
+  "Repeating a query with the same seed reproduces the same misses."
+]
+implementation = "moderate"
+difficulty_reason = "Text encoding, row definitions, band order, reverse memberships and duplicate suppression must agree through replacements and deletions."
+failure_modes = [
+  "Generating a new seed per document destroys the common ordering used by MinHash.",
+  "Ignoring the band position compares unrelated signature rows.",
+  "Thresholding the fraction of equal rows can accept false matches or discard true ones.",
+  "Stale postings can reference deleted IDs or superseded revisions."
+]
+supersession = "unknown"
+selection_advice = "Measure recall against exhaustive comparison on representative documents, especially just above the cutoff. Track maximum bucket size, distinct candidates per document and total index construction plus verification time."
+
+[[relations]]
+kind = "uses"
+target = "MinHash"
+reason = "The chance that two sets have the same minimum under a shared random permutation equals their Jaccard similarity."
+sources = ["broder", "mmds"]
+
+[[relations]]
+kind = "alternative"
+target = "Exhaustive pairwise Jaccard similarity"
+reason = "Exhaustive comparison examines all N*(N-1)/2 unordered pairs with complete recall. Banding spends extra work per document to reduce the number of intersections."
+
+[[relations]]
+kind = "alternative"
+target = "Exact document fingerprinting"
+reason = "A whole-document fingerprint followed by equality verification locates identical byte strings. A local edit can change the entire fingerprint while preserving most shingles."
+
+[contract]
+inputs = "Each document has a nonnegative signed 64-bit integer ID and a valid Unicode scalar sequence. Different IDs may have identical text. Preserve case, whitespace, punctuation, line endings and normalization form. Fix width w, band count b, rows per band r and a shared seed per index. The reporting threshold t is an exact rational in (0,1]. Interpret decimal 0.8 as 4/5."
+outputs = "Upsert returns inserted or replaced. Remove returns true for a removed ID and false for an absent one. Find-pairs returns [lowID, highID, intersection, union] records in lexicographic ID order with lowID < highID. Report actual counts without reduction except for two empty sets, which use the score fields 1 and 1 by convention."
+preconditions = [
+  "Use one text preparation policy, row family, seed, width and band layout throughout an index generation.",
+  "Serialize mutations and read a consistent snapshot throughout candidate enumeration and verification."
+]
+postconditions = [
+  "A successful upsert owns a stable representation of the current revision and replaces all contributions of the prior revision. Removal leaves no live references to that ID.",
+  "Find-pairs preserves state. Every reported pair passes the inclusive exact threshold and appears once. Some qualifying pairs may be absent.",
+  "Rebuilding the same live documents with identical settings reproduces the pair sequence regardless of insertion order."
+]
+errors = [
+  "Reject invalid IDs, missing text and malformed Unicode as invalid-input. Empty text is valid. Reject invalid settings or b*r > 2^32 as invalid-config.",
+  "Reject imported metadata that disagrees with the active profile as incompatible-index.",
+  "On size-overflow or allocation-failure preserve the previous index and return no partial result. Check allocation sizes and widen count arithmetic before multiplication."
+]
+edge_cases = [
+  "Fewer than two documents yield no pairs. Empty text yields no shingles. Nonempty text shorter than w yields a single shingle containing the entire document.",
+  "J(empty,empty) = 1 and J(empty,nonempty) = 0. A dedicated empty bucket avoids defining the minimum of an empty set.",
+  "Repeated shingles contribute once. Equal nonempty sets match every band even when the texts differ.",
+  "At t = 1 report set equality. Threshold zero would require enumerating even disjoint pairs and is excluded."
+]
+freedom = [
+  "Store lossless shingle bytes, use a shared dictionary with collision-resolving equality or regenerate the same sets from retained text.",
+  "Choose maps, sorted arrays, posting lists or external sorting while preserving the exact candidate definition and output order."
+]
+randomness = """
+Draw one uniform unsigned 64-bit seed per new index or supply a fixed seed for replay. Persist it. For row j and shingle x concatenate the three ASCII bytes MH1, the seed in eight big-endian bytes, j in four big-endian bytes and the UTF-8 bytes of x. Add no separators, terminator or byte order mark. Compute SHA-256 and interpret the first eight digest bytes as an unsigned big-endian integer. The fixed-width fields separate rows and seeds. These scores approximate independent random orderings under a uniform hash model. They have finite collision probability.
+"""
+accuracy = """
+For nonempty sets of Jaccard similarity s under independent ideal minwise rows, candidate probability is P(s) = 1-(1-s^r)^b. At s >= t the missed-pair probability is (1-s^r)^b, at most (1-t^r)^b. A candidate below t costs verification but cannot be reported. Exact verification gives zero false positives relative to the specified set predicate. It cannot recover missed pairs. These probabilities describe a fixed pair over random choices. Different pairs can be correlated and a fixed seed gives no worst-case recall guarantee.
+"""
+
+[[parameters]]
+id = "shingle-width"
+type = "integer"
+min = 1
+default = 5
+meaning = "w, the number of consecutive Unicode scalar values per full shingle."
+guidance = "Shorter windows preserve more overlap after edits but increase incidental matches. Longer windows distinguish more context."
+
+[[parameters]]
+id = "bands"
+type = "integer"
+min = 1
+max = 4294967296
+default = 16
+meaning = "b, the number of disjoint ordered bands. Every nonempty document contributes one posting per band."
+guidance = "At fixed r, target similarity s and ideal recall q with 0 < s,q < 1, choose b >= ceil(ln(1-q)/ln(1-s^r)). Check candidate volume on real data."
+
+[[parameters]]
+id = "rows-per-band"
+type = "integer"
+min = 1
+max = 4294967296
+default = 8
+meaning = "r, the number of consecutive rows that must all match within a band. The signature length k = b*r must fit the row domain."
+guidance = "Increasing r at fixed b lowers the probability for every similarity strictly between zero and one. Holding k fixed also changes b."
+
+[[parameters]]
+id = "seed"
+type = "string"
+meaning = "Exactly 16 hexadecimal digits, most significant first, representing the shared unsigned seed. Generate and persist one uniform seed if omitted."
+guidance = "Use 0000000000000000 for the fixtures. Changing the seed requires rebuilding signatures and postings."
+
+[[parameters]]
+id = "threshold"
+type = "real"
+min = 0
+min_open = true
+max = 1
+default = 0.8
+meaning = "t, the inclusive exact Jaccard threshold applied after candidate generation."
+guidance = "Changing t does not require rebuilding the index. Lowering it alone cannot recover pairs sharing no band."
+
+[method]
+state = """
+Start with an empty registry keyed by document ID, a map from band keys to sets of live IDs and one separate set of empty-document IDs. Store each live document's lossless set and ordered signature or equivalent reverse memberships. A band key is the pair (band number, tuple of r unsigned minima). A hash table may locate a key, but equality compares the complete tuple and position.
+"""
+steps = """
+1. Shingle the document. For scalar length L >= w take the L-w+1 overlapping slices starting at positions 0 through L-w. Encode each as UTF-8 and deduplicate by byte equality. For 0 < L < w use the entire text once. For L = 0 use the empty set. No padding, tokenization or implicit normalization occurs.
+
+2. For a nonempty set S and each row j from 0 through b*r-1 take the minimum row score over all x in S using contract.randomness. An all-ones score is valid. Empty sets have no signature. For band g in [0,b) use rows g*r through (g+1)*r-1 in order.
+
+3. Upsert. Prepare the new record and its band keys. For an existing ID detach all old memberships using its prior record, deleting empty posting sets. Install the replacement. Insert the ID once in each new band bucket or once in the empty bucket. Publish all changes together. Return replaced for an existing ID and inserted otherwise.
+
+4. Remove. Return false for an absent ID. Otherwise detach its memberships as in step 3, erase the record and return true. Preserve other IDs even when their text is identical.
+
+5. Generate candidates. Enumerate every unordered pair of distinct IDs within each band bucket and within the dedicated empty bucket. Canonicalize as (minID,maxID) and insert into one shared ordered pair set. Take the union across bands. No cross-product between empty and nonempty documents is necessary.
+
+6. Visit unique candidates in lexicographic order. For two empty sets use score fields I = U = 1. Otherwise count I = |A intersect B| by merging sorted unique shingle sequences or probing a collision-resolving set. Compute U = |A|+|B|-I. Write t as p/q with positive integers. Emit [lowID,highID,I,U] exactly when q*I >= p*U. Use arbitrary precision or sufficiently wide checked arithmetic. Discard failed candidates without consulting the signature again.
+"""
+correctness = """
+For one ideal row the earliest shingle of a uniformly permuted nonempty union is equally likely to be any member. The two minima agree exactly when this shingle lies in the intersection. Thus the row match probability is s = |A intersect B|/|A union B|. Independent rows make a complete band match with probability s^r. The probability that all b disjoint bands fail is (1-s^r)^b. Taking the complement gives 1-(1-s^r)^b.
+
+A complete band match puts both IDs in the same posting set. Enumerating every bucket and taking the union visits all candidates. Canonical pair ordering eliminates duplicates. Original shingle equality in verification prevents accidental score collisions from admitting a below-threshold result. The separate empty bucket implements the defined empty scores. Replacement removes obsolete memberships before publishing the new ones, preserving the same candidate definition across revisions.
+"""
+pitfalls = [
+  "UTF-16 code units and UTF-8 bytes produce different boundaries from Unicode scalar values. Count scalars before encoding slices.",
+  "Do not apply a second cutoff to the fraction of matching signature rows. That would introduce additional misses.",
+  "Capping or sampling a large bucket changes recall. Partition enumeration work or spill pairs to storage instead.",
+  "Deleting an old shingle can remove a row minimum. Recompute the signature after edits unless additional state proves each retained minimum valid.",
+  "Pairwise similarity is not transitive. Endpoints in a connected component can fail the threshold."
+]
+optimizations = [
+  "Visit lower IDs in order. For each ID union only larger neighbors from its postings, then sort and verify that temporary set. This preserves output order with at most one document's candidate IDs in memory, excluding output.",
+  "For nonempty sets skip intersection if q*min(|A|,|B|) < p*max(|A|,|B|). Even full containment cannot meet the cutoff.",
+  "Cache scores of frequently reused shingles if memory permits. Include the seed, row and encoding profile in the cache identity.",
+  "When changing b and r at fixed k, reuse signatures if all row definitions and shingle settings stay identical. Rebuild every band posting before switching readers."
+]
+implementation_notes = [
+  "At k = 128 the ideal candidate probabilities for s = 0.5 and 0.8 respectively are about 87.32% and 99.999995% for 32 bands of 4, 6.07% and 94.70% for 16 bands of 8, and 0.0122% and 20.42% for 8 bands of 16.",
+  "For r = 8 and a target of at least 99% ideal recall at s = 0.8 choose at least 26 bands, hence 208 rows. Check the added cost against the distribution of unrelated pairs.",
+  "For stable probability calculations use -expm1(b*log1p(-s^r)) and handle s = 0 and 1 directly. The exact 50% point is (1-2^(-1/b))^(1/r). It does not impose a hard cutoff."
+]
+example = """
+Take w = 2, b = 2, r = 2, seed zero and t = 2/3. The texts ababa and ababac give sets {ab,ba} and {ab,ba,ac}. Their signatures agree in both bands for this seed. The pair appears once and passes exactly at 2/3. The texts abc and ab share the second band but score 1/2, so verification removes that pair. The texts abcde and abcd score 3/4 yet share no band and are missed. This deliberately short signature exposes both kinds of candidate error.
+"""
+
+[[invariants]]
+id = "representation"
+statement = "Each ID has its current shingle set. For nonempty sets each signature row is the minimum of its scores over that set."
+when = "After each committed mutation."
+
+[[invariants]]
+id = "membership"
+statement = "Every nonempty ID occurs once in its correct bucket for each band and nowhere else. Empty IDs belong only to the empty bucket. Removed IDs are absent."
+when = "At every public operation boundary."
+
+[[invariants]]
+id = "pairs"
+statement = "Candidates have ordered distinct endpoints. Each candidate is verified once. Every reported pair passes the exact inclusive threshold."
+when = "During verification and at completion of find-pairs."
+
+[[operations]]
+id = "upsert"
+behavior = "Insert or replace one document using steps 1–3."
+invariants = ["representation", "membership"]
+
+[[operations]]
+id = "remove"
+behavior = "Erase one ID and its memberships using step 4."
+invariants = ["membership"]
+
+[[operations]]
+id = "find-pairs"
+behavior = "Enumerate and verify unordered pairs in the current snapshot using steps 5–6."
+invariants = ["representation", "membership", "pairs"]
+
+[complexity]
+symbols = [
+  "N = live document count",
+  "L = scalar length of the new document",
+  "w = shingle width",
+  "u and v = distinct shingle counts of the new and previous revisions",
+  "U = total stored distinct shingle counts summed across documents",
+  "b = bands, r = rows per band, k = b*r",
+  "P = sum of h*(h-1)/2 over all posting sizes h including the empty bucket",
+  "C = distinct candidate count",
+  "F = sum of both set sizes over all C candidates"
+]
+model = "Baseline uses balanced trees for shingle sets, registry, posting maps and candidate deduplication. Comparing or hashing one shingle costs O(w). Comparing band keys costs O(r). The threshold products fit a constant number of words in this analysis."
+space = "Resident O(1+U*w+N*(k+b+1)) words including shingle bytes, signatures and postings. Baseline pair generation adds O(1+C) records including results. A staged replacement adds the new revision and affected memberships."
+reason = "At most L windows produce k hash evaluations per distinct shingle. Summed bucket work counts repeated pairs. C <= min(P,N*(N-1)/2), while P can reach b*N*(N-1)/2. Merging sorted sets charges their combined size once per candidate."
+
+[[costs]]
+operation = "upsert"
+worst = "O(1 + L*w*log(u+2) + k*u*w + k*log(N*b+2) + v)"
+typical = "For unique text the k row scores per shingle usually dominate. Repetition reduces u after deduplication. Releasing the old set costs O(v) for constant-time deallocation per entry."
+auxiliary = "O(1+u*w+k+b) for staged records and reversible membership changes."
+
+[[costs]]
+operation = "remove"
+worst = "O(k*log(N*b+2) + v)"
+typical = "Reverse membership avoids scanning the corpus. Direct posting handles and hash maps can approach O(b+v) expected work if keys need no rehashing."
+auxiliary = "O(1+b) references for a deletion log."
+
+[[costs]]
+operation = "find-pairs"
+worst = "O(1 + N*b + P*log(C+2) + C*log(N+2) + F*w)"
+typical = "An ideal nonempty pair of similarity s contributes b*s^r expected raw hits and 1-(1-s^r)^b expected distinct candidates. Sum these expectations without assuming independence between pairs."
+auxiliary = "O(1+C) records. Per-document enumeration can reduce scratch storage to O(1+N) excluding output."
+
+[[performance]]
+id = "signature-cost"
+operation = "upsert"
+basis = "analytical"
+workload = "One new 10004-scalar document yielding 10000 distinct five-scalar shingles. Use 16 bands of 8 and no score cache."
+environment = "One CPU thread, in-memory index, eight-byte row values and eight-byte IDs."
+expectation = "The build performs 1280000 short hash evaluations. It retains 1024 signature bytes and adds 16 postings with 128 bytes of ID payload."
+bottlenecks = ["Hash setup for short strings", "Shingle deduplication", "Posting-map probes"]
+sensitivity = "A document with only 100 distinct shingles requires 12800 row hashes. A larger signature increases scoring work proportionally."
+comparison = "Exhaustive comparison can retain just the exact sets and skip this entire signature construction cost."
+evidence = "10000*128 evaluations, 128*8 signature bytes and 16*8 ID bytes."
+limitations = "Excludes shingle bytes, keys, allocator overhead and metadata. Operation counts do not establish elapsed time."
+
+[[performance]]
+id = "remove-revision"
+operation = "remove"
+basis = "judgment"
+workload = "Delete a live nonempty document with 500 distinct shingles from one million documents using 16 bands of 8 and reverse keys."
+environment = "Single in-memory worker, balanced posting sets and separately allocated shingle records."
+expectation = "Deletion touches 16 band memberships regardless of corpus size. Deallocating several hundred objects may dominate when postings are small."
+bottlenecks = ["Scattered map reads", "Object reclamation"]
+sensitivity = "Shared shingle dictionaries can reduce reclamation. Contiguous posting arrays may require moving many IDs out of a crowded bucket."
+comparison = "A registry holding only sets for exhaustive comparison avoids band updates. An index lacking reverse keys would need to reconstruct them or search postings."
+evidence = "The old signature identifies each posting set directly."
+limitations = "No disk compaction, cached result maintenance or concurrent synchronization is modeled."
+
+[[performance]]
+id = "sparse-candidates"
+operation = "find-pairs"
+basis = "analytical"
+workload = "100000 nonempty documents, 16 bands of 8, threshold 0.8. Assume every pair has Jaccard similarity at most 0.2."
+environment = "One in-memory worker with complete bucket enumeration, independent ideal rows and no size prefilter."
+expectation = "At most about 205000 distinct candidate checks in expectation. No pair passes exact verification. The worker must still visit postings and deduplicate hits."
+bottlenecks = ["Posting traversal", "Candidate ordering", "Exact set reads"]
+sensitivity = "At similarity 0.5 the per-pair candidate probability rises to about 6.07%. A large population of moderately similar documents can dominate."
+comparison = "Exhaustive enumeration tests 4999950000 pairs on the same corpus."
+evidence = "Multiply 4999950000 by 1-(1-0.2^8)^16, approximately 0.0000409592 per pair. Linearity of expectation suffices."
+limitations = "The bound assumes a low similarity ceiling for every pair. It excludes index construction and is not a measured speedup."
+
+[[performance]]
+id = "crowded-bands"
+operation = "find-pairs"
+basis = "analytical"
+workload = "10000 documents with identical nonempty shingle sets, 16 bands of 8, threshold 0.8."
+environment = "Single in-memory worker with a global pair set and eight-byte IDs."
+expectation = "All 16 buckets produce the same 49995000 pairs. The baseline enumerates 799920000 raw hits. Just two IDs per distinct pair occupy 799920000 bytes before container overhead."
+bottlenecks = ["Repeated pair insertion", "Quadratic output size"]
+sensitivity = "Partitioning work by lower ID reduces temporary storage but cannot shrink the required output."
+comparison = "Exhaustive comparison visits each pair once and avoids the repeated band hits."
+evidence = "10000*9999/2 distinct pairs times 16 bands. A pair of eight-byte IDs also occupies 16 bytes."
+limitations = "This is a deliberately degenerate case. Grouped output would change the reporting contract."
+
+[[checks]]
+id = "fixtures"
+operations = ["upsert", "remove", "find-pairs"]
+kind = "example"
+invariants = ["representation", "membership", "pairs"]
+procedure = "Start empty with w = 2, b = 2, r = 2 and seed zero. Apply the JSON array of calls in order. put takes ID and text, del takes ID, and find takes the threshold numerator and denominator. Append each return value to the expected sequence. For a case with error compare the error instead."
+acceptance = "Every return value, pair order and exact count matches, or the specified error occurs before mutation."
+cases = ["signature", "replace", "delete", "empty-and-short", "miss", "below", "bad-cutoff"]
+
+[[cases]]
+id = "signature"
+operation = "upsert"
+input = '[["put",2,"ababa"]]'
+expected = '["inserted"]'
+note = "The two shingles are ab and ba. The four minima in row order are 97a60ba6bfc1ee10, 33ae4a433c5b1c64, 57e016ce35d11a1a and 4b650ee1b2d70f16."
+
+[[cases]]
+id = "replace"
+operation = "upsert"
+input = '[["put",9,"ababa"],["put",2,"ababac"],["find",2,3],["put",2,"zzzz"],["find",2,3]]'
+expected = '["inserted","inserted",[[2,9,2,3]],"replaced",[]]'
+
+[[cases]]
+id = "delete"
+operation = "remove"
+input = '[["put",3,"abab"],["put",1,"ababa"],["find",1,1],["del",1],["del",1],["find",1,1]]'
+expected = '["inserted","inserted",[[1,3,2,2]],true,false,[]]'
+
+[[cases]]
+id = "empty-and-short"
+operation = "find-pairs"
+input = '[["put",7,""],["put",1,""],["put",8,"x"],["put",4,"x"],["put",6,"y"],["find",1,1]]'
+expected = '["inserted","inserted","inserted","inserted","inserted",[[1,7,1,1],[4,8,1,1]]]'
+
+[[cases]]
+id = "miss"
+operation = "find-pairs"
+input = '[["put",1,"abcde"],["put",2,"abcd"],["find",2,3]]'
+expected = '["inserted","inserted",[]]'
+note = "A deliberate false negative. Exact similarity is 3/4 but no band agrees."
+
+[[cases]]
+id = "below"
+operation = "find-pairs"
+input = '[["put",1,"abc"],["put",2,"ab"],["find",2,3]]'
+expected = '["inserted","inserted",[]]'
+note = "The second band agrees. Exact verification rejects similarity 1/2."
+
+[[cases]]
+id = "bad-cutoff"
+operation = "find-pairs"
+input = '[["find",0,1]]'
+error = "invalid-config"
+
+[[checks]]
+id = "exhaustive-oracle"
+operations = ["upsert", "remove", "find-pairs"]
+kind = "differential"
+invariants = ["representation", "membership", "pairs"]
+procedure = """
+Use the fixture settings. Assign IDs 0 through 9 in order to ["ababa","ababac","abab","abc","ab","bc","aa","ac","abcde","abcd"]. Compute all 45 exact scores independently. For t = 2/3 compare this exhaustive set with the candidate and verified outputs. Then replace ID 0 with empty text and remove ID 2. After each edit compare the maintained index to a clean rebuild. Directly compare all pairs of signature bands to audit candidate enumeration.
+"""
+acceptance = "Initially candidates are (0,1), (0,2), (1,2), (3,4). Only the first three survive verification. Exhaustive comparison also finds (3,9) and (8,9), so recall is 3/5 and precision 3/3. After each edit, candidate and result sets equal those of a clean rebuild. Every verified pair belongs to the exhaustive result."
+
+[[checks]]
+id = "band-probability"
+operations = ["upsert", "find-pairs"]
+kind = "statistical"
+seed = 0
+procedure = """
+Use w = 1, b = 16 and r = 8. For each integer seed from 0 through 2047 encoded as 16 hexadecimal digits, compare abcdefghij with its prefixes of length 2, 5, 8 and 9. These pairs have exact similarities 0.2, 0.5, 0.8 and 0.9. Set t = 1/5 so every candidate qualifies. Count a pair once even when multiple bands agree. For each similarity s compute P = 1-(1-s^8)^16 and compare observed counts to 2048*P.
+"""
+acceptance = "The specified hash profile reproduces 0, 131, 1926 and 2048 candidate hits respectively. For each count the absolute deviation from 2048*P must be at most max(3,5*sqrt(2048*P*(1-P))). This fixed-seed regression check does not prove independence or population recall."
+
+[[checks]]
+id = "scalar-boundaries"
+operations = ["upsert", "find-pairs"]
+kind = "property"
+invariants = ["representation"]
+procedure = "Use the fixture settings. Index A😀B, then index a copy under another ID. Separately compare a single precomposed U+00E9 with the two-scalar sequence U+0065 U+0301. Query at t = 1."
+acceptance = "A😀B has exactly two shingles, A😀 and 😀B. The copies match with score fields 2 and 2. The two spellings of the accented letter remain distinct."
+
+[[sources]]
+id = "broder"
+kind = "paper"
+title = "On the Resemblance and Containment of Documents"
+authors = ["Andrei Z. Broder"]
+year = 1997
+locator = "https://doi.org/10.1109/SEQUEN.1997.666900"
+note = "Document shingling, set resemblance and sampling."
+
+[[sources]]
+id = "mmds"
+kind = "book"
+title = "Mining of Massive Datasets"
+authors = ["Jure Leskovec", "Anand Rajaraman", "Jeffrey D. Ullman"]
+locator = "https://www.mmds.org/ — Chapter 3, Finding Similar Items, sections 3.2–3.4"
+note = "MinHash signatures, banding and the candidate probability curve. The hash framing and empty-set conventions in this profile are implementation choices."
+
