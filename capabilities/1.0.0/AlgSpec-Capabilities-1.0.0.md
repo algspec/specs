@@ -1,6 +1,6 @@
 # AlgSpec Capabilities 1.0.0
 
-**Capability reference for [Algorithm Specification 1.3](Algorithm-Specification-1.3.md)** · 107 keys · 13 groups · 59 task IDs
+**Companion to Algorithm Specification [1.2](https://algspec.org/formats/1.2/) and [1.3](https://algspec.org/formats/1.3/)** · 107 keys · 13 groups · 59 task IDs
 
 Use this catalog to answer questions that change a choice of algorithm. Can a caller remove a key? Can a scan cross an input boundary? Can a query return a path as well as its length? Each key asks one question about the specified variant. Two methods can answer the same question differently even when both solve the same task.
 
@@ -271,7 +271,7 @@ Related questions may imply each other. When both values are present for the sam
 
 ## Maintaining the registry
 
-The source of truth for automation is `taxonomy/capabilities.json` in the specs repository. The companion file has that basename. Its root contains `version` and `capabilities`. Each record contains a unique `key`, a `definition` and a nonempty array of preferred `tasks`. Sort records by key and task IDs within a record in ASCII order. Keep labels, search phrases and translations separate from the stable meaning. Generate the reference rows and the capability portion of the public taxonomy from the same data.
+The source of truth for automation is `taxonomy/capabilities.json` in the specs repository. Each release freezes a copy alongside its reference in `capabilities/<version>/`. Its root contains `version` and `capabilities`. Each record contains a unique `key`, a `definition` and a nonempty array of preferred `tasks`. Sort records by key and task IDs within a record in ASCII order. Keep labels, search phrases and translations separate from the stable meaning. Generate the reference rows and the capability portion of the public taxonomy from the same data.
 
 For each addition, give a selection question, applicable tasks, a positive example and a contrasting case. Check whether an existing definition can cover the new tasks unchanged. Reuse it when possible. Avoid inverse keys, synonyms, hardware-dependent speed judgments and duplicates of classification fields. A new meaning needs a new key. Preserve retired definitions for historical releases.
 

@@ -197,7 +197,7 @@ A true value affirms the defined proposition under the stated contract. False de
 
 #### Capability registry
 
-Use [AlgSpec-Capabilities-1.0.0.md](AlgSpec-Capabilities-1.0.0.md) for the independently versioned definitions, applicable tasks, examples and interpretation guidance. Its companion [capabilities.json](capabilities.json) supplies the machine-readable registrations. Edition 1.0.0 is the baseline for this format. Record the exact registry release used for catalog checks in the build manifest. Compatible vocabulary additions require no change to this format or existing files.
+Use [AlgSpec-Capabilities-1.0.0.md](../../capabilities/1.0.0/AlgSpec-Capabilities-1.0.0.md) for the independently versioned definitions, applicable tasks, examples and interpretation guidance. Its companion [capabilities.json](../../capabilities/1.0.0/capabilities.json) supplies the machine-readable registrations. Edition 1.0.0 is the baseline for this format. Record the exact registry release used for catalog checks in the build manifest. Compatible vocabulary additions require no change to this format or existing files.
 
 The format governs the map syntax and Boolean semantics. The registry governs key meanings and task eligibility. Do not add a registry version field to the TOML. Use the registry selected by the catalog for admission and preserve historical interpretation when displaying older releases. Appendix A illustrates a declaration.
 
