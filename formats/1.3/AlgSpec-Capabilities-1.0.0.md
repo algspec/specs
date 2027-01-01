@@ -1,1 +1,0 @@
-../../capabilities/1.0.0/AlgSpec-Capabilities-1.0.0.md
