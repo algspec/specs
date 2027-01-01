@@ -5,7 +5,7 @@
       "dimension": "task",
       "id": "admission-control",
       "label": "Admission control",
-      "definition": "Problem category 'admission control'.",
+      "definition": "Decide whether to accept a request based on available capacity, recent traffic or a service policy.",
       "synonyms": [],
       "phrases": []
     },
@@ -29,7 +29,7 @@
       "dimension": "task",
       "id": "approximate-nearest-neighbor-search",
       "label": "Approximate nearest neighbor search",
-      "definition": "Problem category 'approximate nearest neighbor search'.",
+      "definition": "Find points close to a query vector while trading some recall for faster searches or lower memory use.",
       "synonyms": [],
       "phrases": []
     },
@@ -37,7 +37,7 @@
       "dimension": "task",
       "id": "approximate-string-matching",
       "label": "Approximate string matching",
-      "definition": "Problem category 'approximate string matching'.",
+      "definition": "Find text that differs from a pattern by a limited number of edits, such as insertions, deletions or substitutions.",
       "synonyms": [],
       "phrases": []
     },
@@ -56,7 +56,7 @@
       "dimension": "task",
       "id": "argmin",
       "label": "Argmin",
-      "definition": "Problem category 'argmin'.",
+      "definition": "Find the position of a smallest value in a sequence, with a rule for ties.",
       "synonyms": [],
       "phrases": []
     },
@@ -64,7 +64,7 @@
       "dimension": "task",
       "id": "associative-storage",
       "label": "Associative storage",
-      "definition": "Problem category 'associative storage'.",
+      "definition": "Store values under keys so callers can insert, retrieve and update them by key.",
       "synonyms": [],
       "phrases": []
     },
@@ -72,7 +72,7 @@
       "dimension": "task",
       "id": "bitmap-indexing",
       "label": "Bitmap indexing",
-      "definition": "Problem category 'bitmap indexing'.",
+      "definition": "Represent sets of matching record IDs as bits so queries can combine conditions with bitwise operations.",
       "synonyms": [],
       "phrases": []
     },
@@ -102,7 +102,7 @@
       "dimension": "task",
       "id": "cache-management",
       "label": "Cache management",
-      "definition": "Problem category 'cache management'.",
+      "definition": "Decide which objects to store, keep or remove when a cache has limited space.",
       "synonyms": [],
       "phrases": []
     },
@@ -110,7 +110,7 @@
       "dimension": "task",
       "id": "cache-replacement",
       "label": "Cache replacement",
-      "definition": "Problem category 'cache replacement'.",
+      "definition": "Choose which cached item to displace when a new item needs space.",
       "synonyms": [],
       "phrases": []
     },
@@ -118,7 +118,7 @@
       "dimension": "task",
       "id": "caching",
       "label": "Caching",
-      "definition": "Problem category 'caching'.",
+      "definition": "Keep reusable data close to the caller to avoid repeating expensive computations or reads.",
       "synonyms": [],
       "phrases": []
     },
@@ -140,7 +140,7 @@
       "dimension": "task",
       "id": "candidate-generation",
       "label": "Candidate generation",
-      "definition": "Problem category 'candidate generation'.",
+      "definition": "Produce a short list of possible matches for a more expensive verification or ranking step.",
       "synonyms": [],
       "phrases": []
     },
@@ -159,7 +159,7 @@
       "dimension": "task",
       "id": "clustering",
       "label": "Clustering",
-      "definition": "Problem category 'clustering'.",
+      "definition": "Group observations by similarity without requiring a known label for every observation.",
       "synonyms": [],
       "phrases": []
     },
@@ -167,7 +167,7 @@
       "dimension": "task",
       "id": "comparison-sorting",
       "label": "Comparison sorting",
-      "definition": "Problem category 'comparison sorting'.",
+      "definition": "Arrange items in order using a comparison function that determines which of two items comes first.",
       "synonyms": [],
       "phrases": []
     },
@@ -175,7 +175,7 @@
       "dimension": "task",
       "id": "compression",
       "label": "Compression",
-      "definition": "Problem category 'compression'.",
+      "definition": "Encode information in fewer bits, with a specified limit on any loss of detail.",
       "synonyms": [],
       "phrases": []
     },
@@ -183,7 +183,7 @@
       "dimension": "task",
       "id": "connected-components",
       "label": "Connected components",
-      "definition": "Problem category 'connected components'.",
+      "definition": "Partition an undirected graph into maximal groups of vertices joined by paths.",
       "synonyms": [],
       "phrases": []
     },
@@ -191,7 +191,7 @@
       "dimension": "task",
       "id": "consistent-hashing",
       "label": "Consistent hashing",
-      "definition": "Problem category 'consistent hashing'.",
+      "definition": "Assign keys to buckets so changes to the bucket set move as few keys as possible.",
       "synonyms": [],
       "phrases": []
     },
@@ -199,7 +199,7 @@
       "dimension": "task",
       "id": "constrained-optimization",
       "label": "Constrained optimization",
-      "definition": "Problem category 'constrained optimization'.",
+      "definition": "Find the best value of an objective while satisfying restrictions on the allowed solutions.",
       "synonyms": [],
       "phrases": []
     },
@@ -207,7 +207,7 @@
       "dimension": "task",
       "id": "content-defined-chunking",
       "label": "Content defined chunking",
-      "definition": "Problem category 'content defined chunking'.",
+      "definition": "Split a byte stream at boundaries determined by its contents so small edits can leave distant chunks unchanged.",
       "synonyms": [],
       "phrases": []
     },
@@ -215,7 +215,7 @@
       "dimension": "task",
       "id": "data-compression",
       "label": "Data compression",
-      "definition": "Problem category 'data compression'.",
+      "definition": "Reduce the storage or transmission cost of a dataset by encoding patterns in its contents.",
       "synonyms": [],
       "phrases": []
     },
@@ -223,7 +223,7 @@
       "dimension": "task",
       "id": "decompression",
       "label": "Decompression",
-      "definition": "Problem category 'decompression'.",
+      "definition": "Decode compressed data to recover the original content or its specified approximation.",
       "synonyms": [],
       "phrases": []
     },
@@ -231,7 +231,7 @@
       "dimension": "task",
       "id": "deduplication",
       "label": "Deduplication",
-      "definition": "Problem category 'deduplication'.",
+      "definition": "Identify repeated records or chunks so identical content can share one stored copy.",
       "synonyms": [],
       "phrases": []
     },
@@ -239,7 +239,7 @@
       "dimension": "task",
       "id": "dictionary",
       "label": "Dictionary",
-      "definition": "Problem category 'dictionary'.",
+      "definition": "Store a collection of keys and associated values with operations for insertion, lookup and removal.",
       "synonyms": [],
       "phrases": []
     },
@@ -247,7 +247,7 @@
       "dimension": "task",
       "id": "dictionary-lookup",
       "label": "Dictionary lookup",
-      "definition": "Problem category 'dictionary lookup'.",
+      "definition": "Find the value associated with a key or determine that the key is absent.",
       "synonyms": [],
       "phrases": []
     },
@@ -255,7 +255,7 @@
       "dimension": "task",
       "id": "disjunctive-query",
       "label": "Disjunctive query",
-      "definition": "Problem category 'disjunctive query'.",
+      "definition": "Retrieve documents that match at least one of several search terms.",
       "synonyms": [],
       "phrases": []
     },
@@ -274,7 +274,7 @@
       "dimension": "task",
       "id": "document-retrieval",
       "label": "Document retrieval",
-      "definition": "Problem category 'document retrieval'.",
+      "definition": "Find documents that satisfy a query and return their identifiers or contents.",
       "synonyms": [],
       "phrases": []
     },
@@ -282,7 +282,7 @@
       "dimension": "task",
       "id": "dynamic-connectivity",
       "label": "Dynamic connectivity",
-      "definition": "Problem category 'dynamic connectivity'.",
+      "definition": "Answer whether vertices remain connected as edges are added or removed from a graph.",
       "synonyms": [],
       "phrases": []
     },
@@ -290,7 +290,7 @@
       "dimension": "task",
       "id": "edit-distance",
       "label": "Edit distance",
-      "definition": "Problem category 'edit distance'.",
+      "definition": "Compute the minimum total cost of edits needed to transform one sequence into another.",
       "synonyms": [],
       "phrases": []
     },
@@ -298,7 +298,7 @@
       "dimension": "task",
       "id": "eigenvalue-computation",
       "label": "Eigenvalue computation",
-      "definition": "Problem category 'eigenvalue computation'.",
+      "definition": "Find scalars for which a matrix transforms a nonzero vector into that scalar times the vector.",
       "synonyms": [],
       "phrases": []
     },
@@ -306,7 +306,7 @@
       "dimension": "task",
       "id": "exact-lookup",
       "label": "Exact lookup",
-      "definition": "Problem category 'exact lookup'.",
+      "definition": "Locate a stored key equal to the query key and report a miss if none exists.",
       "synonyms": [],
       "phrases": []
     },
@@ -314,7 +314,7 @@
       "dimension": "task",
       "id": "exact-match",
       "label": "Exact match",
-      "definition": "Problem category 'exact match'.",
+      "definition": "Find records or strings that agree with the query under a specified equality rule.",
       "synonyms": [],
       "phrases": []
     },
@@ -322,7 +322,7 @@
       "dimension": "task",
       "id": "frequency-estimation",
       "label": "Frequency estimation",
-      "definition": "Problem category 'frequency estimation'.",
+      "definition": "Estimate how often each item occurs when exact counts for every item may be too costly to store.",
       "synonyms": [],
       "phrases": []
     },
@@ -330,7 +330,7 @@
       "dimension": "task",
       "id": "geometric-data-reduction",
       "label": "Geometric data reduction",
-      "definition": "Problem category 'geometric data reduction'.",
+      "definition": "Reduce the number of points or primitives needed to represent a shape within a chosen tolerance.",
       "synonyms": [],
       "phrases": []
     },
@@ -338,7 +338,7 @@
       "dimension": "task",
       "id": "graph-traversal",
       "label": "Graph traversal",
-      "definition": "Problem category 'graph traversal'.",
+      "definition": "Visit vertices and edges in a graph according to a specified exploration order.",
       "synonyms": [],
       "phrases": []
     },
@@ -346,7 +346,7 @@
       "dimension": "task",
       "id": "heavy-hitters",
       "label": "Heavy hitters",
-      "definition": "Problem category 'heavy hitters'.",
+      "definition": "Identify items that account for a large share of the events or total weight in a stream.",
       "synonyms": [],
       "phrases": []
     },
@@ -354,7 +354,7 @@
       "dimension": "task",
       "id": "hybrid-search",
       "label": "Hybrid search",
-      "definition": "Problem category 'hybrid search'.",
+      "definition": "Combine results from different retrieval methods, such as keyword and vector search, into a single ranking.",
       "synonyms": [],
       "phrases": []
     },
@@ -362,7 +362,7 @@
       "dimension": "task",
       "id": "in-place-sorting",
       "label": "In place sorting",
-      "definition": "Problem category 'in place sorting'.",
+      "definition": "Reorder items in their original storage while limiting the extra memory used during sorting.",
       "synonyms": [],
       "phrases": []
     },
@@ -370,7 +370,7 @@
       "dimension": "task",
       "id": "index-maintenance",
       "label": "Index maintenance",
-      "definition": "Problem category 'index maintenance'.",
+      "definition": "Keep a search index consistent with the underlying records as items are inserted, changed or deleted.",
       "synonyms": [],
       "phrases": []
     },
@@ -378,7 +378,7 @@
       "dimension": "task",
       "id": "integer-compression",
       "label": "Integer compression",
-      "definition": "Problem category 'integer compression'.",
+      "definition": "Encode sequences of integers compactly by exploiting small values, short gaps or repeated patterns.",
       "synonyms": [],
       "phrases": []
     },
@@ -386,7 +386,7 @@
       "dimension": "task",
       "id": "integer-decompression",
       "label": "Integer decompression",
-      "definition": "Problem category 'integer decompression'.",
+      "definition": "Recover the original sequence of integers from a compact byte or bit representation.",
       "synonyms": [],
       "phrases": []
     },
@@ -394,7 +394,7 @@
       "dimension": "task",
       "id": "integer-programming",
       "label": "Integer programming",
-      "definition": "Problem category 'integer programming'.",
+      "definition": "Optimize a linear objective under linear constraints with integer restrictions on some or all variables.",
       "synonyms": [],
       "phrases": []
     },
@@ -402,7 +402,7 @@
       "dimension": "task",
       "id": "key-value-lookup",
       "label": "Key value lookup",
-      "definition": "Problem category 'key value lookup'.",
+      "definition": "Retrieve the value stored for a given key, with a defined result for missing keys.",
       "synonyms": [],
       "phrases": []
     },
@@ -410,7 +410,7 @@
       "dimension": "task",
       "id": "latency-monitoring",
       "label": "Latency monitoring",
-      "definition": "Problem category 'latency monitoring'.",
+      "definition": "Summarize response times over a workload to track typical delays and slow requests in the tail.",
       "synonyms": [],
       "phrases": []
     },
@@ -418,7 +418,7 @@
       "dimension": "task",
       "id": "linear-programming",
       "label": "Linear programming",
-      "definition": "Problem category 'linear programming'.",
+      "definition": "Optimize a linear objective subject to linear equality and inequality constraints on continuous variables.",
       "synonyms": [],
       "phrases": []
     },
@@ -426,7 +426,7 @@
       "dimension": "task",
       "id": "linear-system-solving",
       "label": "Linear system solving",
-      "definition": "Problem category 'linear system solving'.",
+      "definition": "Find values of unknowns that satisfy a collection of simultaneous linear equations.",
       "synonyms": [],
       "phrases": []
     },
@@ -434,7 +434,7 @@
       "dimension": "task",
       "id": "load-distribution",
       "label": "Load distribution",
-      "definition": "Problem category 'load distribution'.",
+      "definition": "Spread requests or records across resources to limit imbalance and avoid overloaded workers.",
       "synonyms": [],
       "phrases": []
     },
@@ -442,7 +442,7 @@
       "dimension": "task",
       "id": "lower-bound",
       "label": "Lower bound",
-      "definition": "Problem category 'lower bound'.",
+      "definition": "Find the first position in a sorted sequence whose value is at least the query value, or the end if none qualifies.",
       "synonyms": [],
       "phrases": []
     },
@@ -450,7 +450,7 @@
       "dimension": "task",
       "id": "maximum-flow",
       "label": "Maximum flow",
-      "definition": "Problem category 'maximum flow'.",
+      "definition": "Send as much flow as possible from a source to a sink without exceeding edge capacities.",
       "synonyms": [],
       "phrases": []
     },
@@ -469,7 +469,7 @@
       "dimension": "task",
       "id": "minimum-cost-flow",
       "label": "Minimum cost flow",
-      "definition": "Problem category 'minimum cost flow'.",
+      "definition": "Route a required amount of flow through a network at the lowest total cost while respecting capacity limits.",
       "synonyms": [],
       "phrases": []
     },
@@ -477,7 +477,7 @@
       "dimension": "task",
       "id": "minimum-spanning-tree",
       "label": "Minimum spanning tree",
-      "definition": "Problem category 'minimum spanning tree'.",
+      "definition": "Connect every vertex of a connected, weighted undirected graph with a tree of minimum total edge weight.",
       "synonyms": [],
       "phrases": []
     },
@@ -485,7 +485,7 @@
       "dimension": "task",
       "id": "near-duplicate-detection",
       "label": "Near duplicate detection",
-      "definition": "Problem category 'near duplicate detection'.",
+      "definition": "Identify pairs of documents or records that differ slightly but share most of their content.",
       "synonyms": [],
       "phrases": []
     },
@@ -493,7 +493,7 @@
       "dimension": "task",
       "id": "nearest-neighbor-search",
       "label": "Nearest neighbor search",
-      "definition": "Problem category 'nearest neighbor search'.",
+      "definition": "Find the stored points closest to a query under a chosen distance measure.",
       "synonyms": [],
       "phrases": []
     },
@@ -501,7 +501,7 @@
       "dimension": "task",
       "id": "negative-lookup-filtering",
       "label": "Negative lookup filtering",
-      "definition": "Problem category 'negative lookup filtering'.",
+      "definition": "Rule out absent keys before paying for an expensive lookup in the underlying store.",
       "synonyms": [],
       "phrases": []
     },
@@ -509,7 +509,7 @@
       "dimension": "task",
       "id": "negative-query-filtering",
       "label": "Negative query filtering",
-      "definition": "Problem category 'negative query filtering'.",
+      "definition": "Skip blocks or records that cannot satisfy a query before examining their full contents.",
       "synonyms": [],
       "phrases": []
     },
@@ -517,7 +517,7 @@
       "dimension": "task",
       "id": "numerical-integration",
       "label": "Numerical integration",
-      "definition": "Problem category 'numerical integration'.",
+      "definition": "Approximate a definite integral using sampled function values and a chosen error tolerance.",
       "synonyms": [],
       "phrases": []
     },
@@ -525,7 +525,7 @@
       "dimension": "task",
       "id": "optimization",
       "label": "Optimization",
-      "definition": "Problem category 'optimization'.",
+      "definition": "Find a solution that minimizes or maximizes a chosen objective over a set of allowed choices.",
       "synonyms": [],
       "phrases": []
     },
@@ -533,7 +533,7 @@
       "dimension": "task",
       "id": "ordered-iteration",
       "label": "Ordered iteration",
-      "definition": "Problem category 'ordered iteration'.",
+      "definition": "Visit stored elements in key order without sorting the entire collection for each traversal.",
       "synonyms": [],
       "phrases": []
     },
@@ -541,7 +541,7 @@
       "dimension": "task",
       "id": "ordered-map",
       "label": "Ordered map",
-      "definition": "Problem category 'ordered map'.",
+      "definition": "Associate values with keys while maintaining a key order for lookups, traversal and range queries.",
       "synonyms": [],
       "phrases": []
     },
@@ -549,7 +549,7 @@
       "dimension": "task",
       "id": "pattern-matching",
       "label": "Pattern matching",
-      "definition": "Problem category 'pattern matching'.",
+      "definition": "Locate occurrences of a specified pattern in text or another sequence.",
       "synonyms": [],
       "phrases": []
     },
@@ -557,7 +557,7 @@
       "dimension": "task",
       "id": "polyline-simplification",
       "label": "Polyline simplification",
-      "definition": "Problem category 'polyline simplification'.",
+      "definition": "Remove vertices from a connected path while keeping its shape within a specified error tolerance.",
       "synonyms": [],
       "phrases": []
     },
@@ -587,7 +587,7 @@
       "dimension": "task",
       "id": "priority-queue",
       "label": "Priority queue",
-      "definition": "Problem category 'priority queue'.",
+      "definition": "Maintain a changing collection that can return or remove the item with highest priority.",
       "synonyms": [],
       "phrases": []
     },
@@ -606,7 +606,7 @@
       "dimension": "task",
       "id": "queue-management",
       "label": "Queue management",
-      "definition": "Problem category 'queue management'.",
+      "definition": "Control how requests wait, enter service or get dropped when demand exceeds processing capacity.",
       "synonyms": [],
       "phrases": []
     },
@@ -625,7 +625,7 @@
       "dimension": "task",
       "id": "range-scan",
       "label": "Range scan",
-      "definition": "Problem category 'range scan'.",
+      "definition": "Enumerate all records whose keys fall between given endpoints in an ordered index.",
       "synonyms": [],
       "phrases": []
     },
@@ -633,7 +633,7 @@
       "dimension": "task",
       "id": "rank-aggregation",
       "label": "Rank aggregation",
-      "definition": "Problem category 'rank aggregation'.",
+      "definition": "Combine multiple ranked lists into one ordering of their items.",
       "synonyms": [],
       "phrases": []
     },
@@ -641,7 +641,7 @@
       "dimension": "task",
       "id": "ranked-search",
       "label": "Ranked search",
-      "definition": "Problem category 'ranked search'.",
+      "definition": "Order matching documents by relevance to a query using a scoring rule.",
       "synonyms": [],
       "phrases": []
     },
@@ -649,7 +649,7 @@
       "dimension": "task",
       "id": "rate-limiting",
       "label": "Rate limiting",
-      "definition": "Problem category 'rate limiting'.",
+      "definition": "Control how much work a client can submit over time while accounting for allowed bursts.",
       "synonyms": [],
       "phrases": []
     },
@@ -657,7 +657,7 @@
       "dimension": "task",
       "id": "reachability",
       "label": "Reachability",
-      "definition": "Problem category 'reachability'.",
+      "definition": "Determine whether a path connects a starting vertex to a target while respecting edge directions.",
       "synonyms": [],
       "phrases": []
     },
@@ -665,7 +665,7 @@
       "dimension": "task",
       "id": "root-finding",
       "label": "Root finding",
-      "definition": "Problem category 'root finding'.",
+      "definition": "Find an input at which a function equals zero, exactly or within a chosen tolerance.",
       "synonyms": [],
       "phrases": []
     },
@@ -673,7 +673,7 @@
       "dimension": "task",
       "id": "scheduling",
       "label": "Scheduling",
-      "definition": "Problem category 'scheduling'.",
+      "definition": "Assign jobs to resources and times while respecting dependencies, deadlines or capacity limits.",
       "synonyms": [],
       "phrases": []
     },
@@ -681,7 +681,7 @@
       "dimension": "task",
       "id": "selection",
       "label": "Selection",
-      "definition": "Problem category 'selection'.",
+      "definition": "Find the item at a specified rank, such as the median or maximum, without requiring every item in sorted order.",
       "synonyms": [],
       "phrases": []
     },
@@ -689,7 +689,7 @@
       "dimension": "task",
       "id": "sequence-alignment",
       "label": "Sequence alignment",
-      "definition": "Problem category 'sequence alignment'.",
+      "definition": "Match positions in two or more sequences while accounting for substitutions and gaps.",
       "synonyms": [],
       "phrases": []
     },
@@ -697,7 +697,7 @@
       "dimension": "task",
       "id": "set-algebra",
       "label": "Set algebra",
-      "definition": "Problem category 'set algebra'.",
+      "definition": "Combine or compare sets using operations such as union, intersection and difference.",
       "synonyms": [],
       "phrases": []
     },
@@ -705,7 +705,7 @@
       "dimension": "task",
       "id": "set-difference",
       "label": "Set difference",
-      "definition": "Problem category 'set difference'.",
+      "definition": "Return elements of the first set that do not occur in the second.",
       "synonyms": [],
       "phrases": []
     },
@@ -713,7 +713,7 @@
       "dimension": "task",
       "id": "set-intersection",
       "label": "Set intersection",
-      "definition": "Problem category 'set intersection'.",
+      "definition": "Find the elements that occur in every input set.",
       "synonyms": [],
       "phrases": []
     },
@@ -721,7 +721,7 @@
       "dimension": "task",
       "id": "set-operations",
       "label": "Set operations",
-      "definition": "Problem category 'set operations'.",
+      "definition": "Compute membership and combinations of collections in which each distinct element occurs once.",
       "synonyms": [],
       "phrases": []
     },
@@ -729,7 +729,7 @@
       "dimension": "task",
       "id": "set-union",
       "label": "Set union",
-      "definition": "Problem category 'set union'.",
+      "definition": "Combine distinct elements from multiple sets or estimate how many unique elements the combined set contains.",
       "synonyms": [],
       "phrases": []
     },
@@ -737,7 +737,7 @@
       "dimension": "task",
       "id": "shard-selection",
       "label": "Shard selection",
-      "definition": "Problem category 'shard selection'.",
+      "definition": "Choose the partition that should store or serve a key in a distributed system.",
       "synonyms": [],
       "phrases": []
     },
@@ -745,7 +745,7 @@
       "dimension": "task",
       "id": "shortest-path",
       "label": "Shortest path",
-      "definition": "Problem category 'shortest path'.",
+      "definition": "Find a path between vertices with the smallest total edge cost or fewest steps.",
       "synonyms": [],
       "phrases": []
     },
@@ -753,7 +753,7 @@
       "dimension": "task",
       "id": "similarity-join",
       "label": "Similarity join",
-      "definition": "Problem category 'similarity join'.",
+      "definition": "Find pairs of records across collections whose similarity reaches a chosen threshold.",
       "synonyms": [],
       "phrases": []
     },
@@ -761,7 +761,7 @@
       "dimension": "task",
       "id": "similarity-search",
       "label": "Similarity search",
-      "definition": "Problem category 'similarity search'.",
+      "definition": "Retrieve items that resemble a query according to a specified similarity score or distance.",
       "synonyms": [],
       "phrases": []
     },
@@ -798,7 +798,7 @@
       "dimension": "task",
       "id": "sorting",
       "label": "Sorting",
-      "definition": "Problem category 'sorting'.",
+      "definition": "Arrange items by a key or ordering rule, with explicit requirements for ties and memory use.",
       "synonyms": [],
       "phrases": []
     },
@@ -806,7 +806,7 @@
       "dimension": "task",
       "id": "spatial-search",
       "label": "Spatial search",
-      "definition": "Problem category 'spatial search'.",
+      "definition": "Find points or shapes near a location or inside a specified region.",
       "synonyms": [],
       "phrases": []
     },
@@ -814,7 +814,7 @@
       "dimension": "task",
       "id": "static-indexing",
       "label": "Static indexing",
-      "definition": "Problem category 'static indexing'.",
+      "definition": "Build a search structure for a fixed dataset so repeated queries can reuse preprocessing work.",
       "synonyms": [],
       "phrases": []
     },
@@ -822,7 +822,7 @@
       "dimension": "task",
       "id": "stream-segmentation",
       "label": "Stream segmentation",
-      "definition": "Problem category 'stream segmentation'.",
+      "definition": "Divide an incoming stream into meaningful segments using boundary rules that can be applied as data arrives.",
       "synonyms": [],
       "phrases": []
     },
@@ -830,7 +830,7 @@
       "dimension": "task",
       "id": "stream-summarization",
       "label": "Stream summarization",
-      "definition": "Problem category 'stream summarization'.",
+      "definition": "Maintain a compact summary of incoming events to answer queries without retaining the entire stream.",
       "synonyms": [],
       "phrases": []
     },
@@ -849,7 +849,7 @@
       "dimension": "task",
       "id": "symmetric-difference",
       "label": "Symmetric difference",
-      "definition": "Problem category 'symmetric difference'.",
+      "definition": "Return elements that belong to exactly one of two sets.",
       "synonyms": [],
       "phrases": []
     },
@@ -868,7 +868,7 @@
       "dimension": "task",
       "id": "top-k-selection",
       "label": "Top k selection",
-      "definition": "Problem category 'top k selection'.",
+      "definition": "Select the k highest-scoring items from a collection or stream, resolving ties at the cutoff.",
       "synonyms": [],
       "phrases": []
     },
@@ -876,7 +876,7 @@
       "dimension": "task",
       "id": "traffic-policing",
       "label": "Traffic policing",
-      "definition": "Problem category 'traffic policing'.",
+      "definition": "Check incoming traffic against a rate and burst policy to decide which requests conform.",
       "synonyms": [],
       "phrases": []
     },
@@ -884,7 +884,7 @@
       "dimension": "task",
       "id": "vector-indexing",
       "label": "Vector indexing",
-      "definition": "Problem category 'vector indexing'.",
+      "definition": "Organize high-dimensional vectors so similarity queries can avoid scanning every stored vector.",
       "synonyms": [],
       "phrases": []
     }

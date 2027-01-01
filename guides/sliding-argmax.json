@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "slug": "sliding-argmax",
-  "title": "Find the earliest maximum in every moving window",
+  "title": "How to find the first maximum in a sliding window",
   "summary": "A monotonic deque keeps candidates in index and value order so each item enters and leaves once. The strict comparison is the subtle part.",
   "sections": [
     {
