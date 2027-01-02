@@ -1,6 +1,6 @@
 # AlgSpec authoring templates
 
-`starter.toml` is intentionally incomplete and is labeled as a starter. It will not pass the validator until every required section is authored. `example.toml` is the complete, validated sliding argmax example from Appendix A of the 1.3 standard.
+`starter.toml` is intentionally incomplete and is labeled as a starter. It will not pass the validator until every required section is authored. `example.toml` is the complete, validated sliding argmax example from Appendix A of the 1.4 standard.
 
 ## References for new releases
 
@@ -25,4 +25,4 @@
 
 ## License and review
 
-New contributions use `CC0-1.0` under the starter policy unless an editor approves another eligible license. Contributors confirm they have the right to submit the material and identify what they independently checked. In format 1.3, `draft` means ready to use while awaiting completion of AI testing, `published` applies after AI testing, and both review dates may remain blank. A recommended format 1.3 release must be `published` and have no withdrawal notice; legacy 1.2 releases keep their `reviewed`/`reproduced` rules.
+New contributions use `CC0-1.0` under the starter policy unless an editor approves another eligible license. Contributors confirm they have the right to submit the material and identify what they independently checked. In format 1.4, `draft` means ready to use while awaiting completion of AI testing, `published` applies after AI testing, and both review dates may remain blank. A recommended format 1.4 release must be `published` and have no withdrawal notice; legacy 1.2 releases keep their `reviewed`/`reproduced` rules.

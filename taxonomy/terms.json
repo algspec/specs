@@ -1,6 +1,20 @@
 {
-  "version": "1.0.0",
+  "version": "1.1.0",
   "terms": [
+    {
+      "dimension": "domain",
+      "id": "randomized-and-probabilistic-algorithms",
+      "label": "Randomized and Probabilistic Algorithms",
+      "definition": "Methods whose correctness, performance or failure behavior depends on random choices, including Las Vegas and Monte Carlo algorithms and probabilistic data structures.",
+      "synonyms": [],
+      "phrases": [
+        "randomized algorithms",
+        "probabilistic algorithms",
+        "probabilistic data structures",
+        "Las Vegas algorithms",
+        "Monte Carlo algorithms"
+      ]
+    },
     {
       "dimension": "task",
       "id": "admission-control",

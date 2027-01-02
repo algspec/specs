@@ -23,7 +23,9 @@ function createFixture(t, options = {}) {
 
   function inspect(mutate = null, inspectOptions = {}) {
     const forPublication = inspectOptions.forPublication ?? true;
-    const source = readFileSync(join(collectionRoot, "templates", "example.toml"), "utf8");
+    const source = readFileSync(join(collectionRoot, "templates", "example.toml"), "utf8")
+      .replace('format = "1.4"', 'format = "1.3"')
+      .replace("formats/1.4/", "formats/1.3/");
     const text = mutate === null ? source : mutate(source);
     const directory = join(root, options.directoryName ?? id);
     mkdirSync(directory, { recursive: true });
@@ -249,11 +251,11 @@ test("1.3 catalog recommends only published releases and withdrawal overrides se
   assert.equal(hasCode(withdrawnFindings, "ineligible-recommendation", "publication"), true);
 });
 
-test("1.3 template file uses the current format and remains valid with its example", (t) => {
+test("1.3 template fixture remains valid with blank validation dates", (t) => {
   const fixture = createFixture(t);
-  const { findings } = fixture.inspect(() => example);
+  const { release, findings } = fixture.parse();
   assert.equal(noBlocking(findings), true, JSON.stringify(findings.items, null, 2));
-  assert.match(example, /format = "1\.3"/);
+  assert.equal(release.identity.format, "1.3");
   assert.match(example, /independent_ai_review = ""/);
   assert.match(example, /human_review = ""/);
 });

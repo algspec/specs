@@ -1,4 +1,4 @@
-// Validates one AlgSpec 1.1, 1.2 or 1.3 TOML release against the declared closed schema and cross-record rules.
+// Validates one AlgSpec 1.1–1.4 TOML release against the declared closed schema and cross-record rules.
 // Not responsible for catalog selection, byte inventory or generated routes.
 // Called by Program for each entry file discovered in a collection.
 import { createHash } from "node:crypto";
@@ -30,6 +30,14 @@ import {
   metrics,
   performanceBases,
   recordArray,
+  randomnessErrorConfigurability,
+  randomnessFailureDetection,
+  randomnessFailureRecovery,
+  randomnessPhases,
+  randomnessReproducibility,
+  randomnessResultCorrectness,
+  randomnessRuntimeGuarantees,
+  randomnessSpaceGuarantees,
   relationKinds,
   relationKinds12,
   sourceKinds,
@@ -48,6 +56,7 @@ const EXPECTED_FORMATS = {
   "1.1": "https://algspec.org/formats/1.1/",
   "1.2": "https://algspec.org/formats/1.2/",
   "1.3": "https://algspec.org/formats/1.3/",
+  "1.4": "https://algspec.org/formats/1.4/",
 };
 const LEGACY_10_FORMAT_URL = "https://algspec.org/formats/1.0/";
 const CANONICAL_PREFIX = "https://algspec.org/specs/";
@@ -81,6 +90,14 @@ const rootKeys12 = [
   "discovery",
   "capabilities",
   ...rootBaseKeys.slice(2),
+];
+const rootKeys14 = [
+  "spec",
+  "classification",
+  "discovery",
+  "capabilities",
+  ...rootBaseKeys.slice(2),
+  "randomness",
 ];
 const rootRequired = [
   "spec",
@@ -216,6 +233,16 @@ const propertyValues = [
 const resourceValues = ["cpu", "memory", "bandwidth", "storage", "network", "energy", "latency"];
 const kindValues = ["algorithm", "data-structure", "algorithm-family", "computational-protocol"];
 const maturityValues = ["experimental", "established", "historical", "unknown"];
+const randomnessKeys = [
+  "result_correctness",
+  "randomness_phase",
+  "runtime_guarantee",
+  "space_guarantee",
+  "failure_detection",
+  "failure_recovery",
+  "reproducibility",
+  "error_configurability",
+];
 const assessmentKeys = [
   "applications",
   "avoid",
@@ -427,16 +454,18 @@ function validate(fullPath, collectionRoot, findings, forPublication) {
       ? "1.0"
       : rawFormat === "1.1"
         ? "1.1"
-        : rawFormat === "1.3"
-          ? "1.3"
-          : "1.2";
-  const supportsDiscovery = edition === "1.2" || edition === "1.3";
+        : rawFormat === "1.4"
+          ? "1.4"
+          : rawFormat === "1.3"
+            ? "1.3"
+            : "1.2";
+  const supportsDiscovery = edition === "1.2" || edition === "1.3" || edition === "1.4";
   checkKeys(
     root,
     "",
     findings,
     relativePath,
-    supportsDiscovery ? rootKeys12 : rootKeys,
+    edition === "1.4" ? rootKeys14 : supportsDiscovery ? rootKeys12 : rootKeys,
     rootRequired,
   );
   const identity = validateSpec(root, relativePath, fileName, findings, forPublication, edition);
@@ -454,6 +483,7 @@ function validate(fullPath, collectionRoot, findings, forPublication) {
   }
 
   const classification = validateClassification(root, relativePath, findings);
+  validateRandomness(root, relativePath, findings, classification.properties, edition);
   if (supportsDiscovery) validateDiscoveryAndCapabilities(root, relativePath, findings);
   const relationSources = validateAssessmentAndRelations(
     root,
@@ -504,13 +534,13 @@ function validateSpec(root, file, fileName, findings, forPublication, edition) {
   const editionSpecKeys =
     edition === "1.0"
       ? specKeys.filter((key) => key !== "format_url" && key !== "canonical_url")
-      : edition === "1.3"
+      : edition === "1.3" || edition === "1.4"
         ? specKeys13
         : specKeys;
   const editionSpecRequired =
     edition === "1.0"
       ? specRequired.filter((key) => key !== "format_url")
-      : edition === "1.3"
+      : edition === "1.3" || edition === "1.4"
         ? specRequired13
         : specRequired;
   checkKeys(spec, "spec", findings, file, editionSpecKeys, editionSpecRequired);
@@ -559,7 +589,7 @@ function validateSpec(root, file, fileName, findings, forPublication, edition) {
     findings,
     file,
     true,
-    edition === "1.3" ? statuses13 : statuses,
+    edition === "1.3" || edition === "1.4" ? statuses13 : statuses,
   );
   const title = stringValue(spec, "title", "spec", findings, file, true, true);
   if (title !== null && ([...title].length < 1 || [...title].length > 160)) {
@@ -589,7 +619,7 @@ function validateSpec(root, file, fileName, findings, forPublication, edition) {
     );
   }
   const updated = dateValue(spec, "updated", "spec", findings, file, true);
-  if (edition === "1.3") {
+  if (edition === "1.3" || edition === "1.4") {
     blankDateValue(spec, "independent_ai_review", "spec", findings, file, true, updated);
     blankDateValue(spec, "human_review", "spec", findings, file, true, updated);
   }
@@ -775,6 +805,116 @@ function validateClassification(root, file, findings) {
   return { properties, execution };
 }
 
+function validateRandomness(root, file, findings, properties, edition) {
+  if (edition !== "1.4") return;
+  if (!properties.has("randomized")) {
+    if (Object.hasOwn(root, "randomness")) {
+      findings.error(
+        "forbidden-field",
+        file,
+        "randomness",
+        "randomness is permitted only when classification.properties includes 'randomized'.",
+      );
+    }
+    return;
+  }
+  const table = tableValue(root, "randomness", "", findings, file, true);
+  if (table === null) return;
+  checkKeys(table, "randomness", findings, file, randomnessKeys, randomnessKeys);
+  const resultCorrectness = enumValue(
+    table,
+    "result_correctness",
+    "randomness",
+    findings,
+    file,
+    true,
+    randomnessResultCorrectness,
+  );
+  enumArray(
+    table,
+    "randomness_phase",
+    "randomness",
+    findings,
+    file,
+    true,
+    randomnessPhases,
+  );
+  enumValue(
+    table,
+    "runtime_guarantee",
+    "randomness",
+    findings,
+    file,
+    true,
+    randomnessRuntimeGuarantees,
+  );
+  enumValue(
+    table,
+    "space_guarantee",
+    "randomness",
+    findings,
+    file,
+    true,
+    randomnessSpaceGuarantees,
+  );
+  enumValue(
+    table,
+    "failure_detection",
+    "randomness",
+    findings,
+    file,
+    true,
+    randomnessFailureDetection,
+  );
+  enumArray(
+    table,
+    "failure_recovery",
+    "randomness",
+    findings,
+    file,
+    true,
+    randomnessFailureRecovery,
+  );
+  enumValue(
+    table,
+    "reproducibility",
+    "randomness",
+    findings,
+    file,
+    true,
+    randomnessReproducibility,
+  );
+  enumValue(
+    table,
+    "error_configurability",
+    "randomness",
+    findings,
+    file,
+    true,
+    randomnessErrorConfigurability,
+  );
+  if (resultCorrectness === "exact" && properties.has("approximate")) {
+    findings.error(
+      "classification-conflict",
+      file,
+      "randomness/result_correctness",
+      "result_correctness 'exact' conflicts with classification.properties 'approximate'.",
+    );
+  }
+  if (
+    resultCorrectness !== null &&
+    resultCorrectness !== "exact" &&
+    properties.has("exact")
+  ) {
+    findings.error(
+      "classification-conflict",
+      file,
+      "randomness/result_correctness",
+      `result_correctness '${resultCorrectness}' conflicts with classification.properties 'exact'.`,
+    );
+  }
+}
+
 function validateDiscoveryAndCapabilities(root, file, findings) {
   if (Object.hasOwn(root, "discovery")) {
     const discovery = tableValue(root, "discovery", "", findings, file, false);
@@ -884,7 +1024,7 @@ function validateAssessmentAndRelations(root, file, findings, edition, identity)
   const records = recordArray(root, "relations", "", findings, file, false) ?? [];
   const seen = new Set();
   const seenEntry = new Set();
-  const supportsDiscovery = edition === "1.2" || edition === "1.3";
+  const supportsDiscovery = edition === "1.2" || edition === "1.3" || edition === "1.4";
   const allowedRelationKinds = supportsDiscovery ? relationKinds12 : relationKinds;
   let supersededByCount = 0;
   let index = 0;
@@ -2173,6 +2313,7 @@ function validateReviews(root, file, findings, identity, edition) {
   }
   if (
     edition !== "1.3" &&
+    edition !== "1.4" &&
     (identity.status === "reviewed" || identity.status === "reproduced")
   ) {
     if (passingEditorialIndependent === 0) {

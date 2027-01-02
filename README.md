@@ -15,8 +15,9 @@ For a new release, start with the [authoring walkthrough](templates/README.md), 
 | `catalog/<id>.json` | Editorial selection (`recommended_version` or null, optional `preview_version`) and dated notices. |
 | `formats/1.1/` | Algorithm Specification 1.1 standard and stable format reference source. |
 | `formats/1.2/` | Algorithm Specification 1.2 standard (previous edition). |
-| `formats/1.3/` | Algorithm Specification 1.3 standard. |
-| [`capabilities/1.0.0/`](capabilities/1.0.0/) | AlgSpec Capabilities reference and frozen JSON registry shared by formats 1.2 and 1.3. |
+| `formats/1.3/` | Algorithm Specification 1.3 standard (previous edition). |
+| `formats/1.4/` | Algorithm Specification 1.4 standard. |
+| [`capabilities/1.0.0/`](capabilities/1.0.0/) | AlgSpec Capabilities reference and frozen JSON registry shared by formats 1.2, 1.3 and 1.4. |
 | `taxonomy/terms.json` | Controlled vocabulary: preferred task/domain/technique/input/tag terms, labels, definitions, ID synonyms and search phrases. |
 | `taxonomy/capabilities.json` | Working registry used by the validator for Boolean questions and applicable task IDs. |
 | `catalog/overlays/` | Optional reviewed editorial links for immutable historical releases awaiting a PATCH; retired automatically once an equivalent authored link is published. |
@@ -47,7 +48,7 @@ pnpm install --frozen-lockfile
 node validator/cli.js validate .
 ```
 
-The validator scans `entries/` only; `contrib/` is a staging area and is not validated or published. It parses TOML, dispatches on the quoted `format` (`1.0`, `1.1`, `1.2` or `1.3`), checks the closed schema, references, evidence/status rules, fixtures and catalog eligibility. For 1.2 and 1.3 collections it also validates controlled-vocabulary synonyms, capability registration and task applicability, editorial overlays, relationship targets/cycles and emits discovery diagnostics/reports. Format 1.3 uses `draft`/`published`/`withdrawn`, requires `independent_ai_review` and `human_review` dates, and recommends only published releases. Legacy 1.0/1.1/1.2 files retain their own schemas, bytes, status rules and public paths. It never executes pseudocode, runs contributor code or fetches a URL. Every run is offline and deterministic.
+The validator scans `entries/` only; `contrib/` is a staging area and is not validated or published. It parses TOML, dispatches on the quoted `format` (`1.0`, `1.1`, `1.2`, `1.3` or `1.4`), checks the closed schema, references, evidence/status rules, fixtures and catalog eligibility. For 1.2 through 1.4 collections it also validates controlled-vocabulary synonyms, capability registration and task applicability, editorial overlays, relationship targets/cycles and emits discovery diagnostics/reports. Format 1.3 and 1.4 use `draft`/`published`/`withdrawn`, require `independent_ai_review` and `human_review` dates, and recommend only published releases. Format 1.4 adds the Randomized and Probabilistic Algorithms category: randomized entries require the machine-readable `[randomness]` profile, while deterministic entries forbid it. Legacy 1.0/1.1/1.2/1.3 files retain their own schemas, bytes, status rules and public paths. It never executes pseudocode, runs contributor code or fetches a URL. Every run is offline and deterministic.
 
 A contributor changing only wording can use the [website contribution guide](https://algspec.org/contribute/) or the issue forms without cloning the repository or installing frontend tools.
 
@@ -79,7 +80,7 @@ The snapshot schema (version 2) is versioned separately from the TOML format edi
 - `.gitattributes` marks TOML files as non-text so Git cannot normalise line endings. Do not run a formatter over `entries/`.
 - New algorithm IDs use spelled-out lowercase names with meaningful qualifiers and a 64-character limit; keep common abbreviations in `classification.aliases`. Apply the naming review only to new or unpublished IDs and preserve published IDs, including legacy acronyms.
 - First-time inventory bootstrap is an explicit editor action, shown in the validator help; it is never automatic in publication.
-- Only `published` format 1.3 releases (or legacy `reviewed`/`reproduced` releases) with no withdrawal notice are eligible for recommendation, and the catalog must explicitly select one. Drafts cannot be recommended. A withdrawal notice overrides the embedded status for selection while preserving the embedded status for historical display.
+- Only `published` format 1.3 or 1.4 releases (or legacy `reviewed`/`reproduced` releases) with no withdrawal notice are eligible for recommendation, and the catalog must explicitly select one. Drafts cannot be recommended. A withdrawal notice overrides the embedded status for selection while preserving the embedded status for historical display.
 
 ## Routes and catalog API
 
@@ -93,9 +94,9 @@ The website publishes these routes under `https://algspec.org`:
 | `/specs/<id>.toml` | HTTP 302 to the recommended versioned file, or HTTP 404 with `no-store` when no recommendation exists. |
 | `/formats/latest/`, `/formats/latest/Algorithm-Specification.md` | HTTP 302 to the selected format page and its `standard.md`. |
 | `/capabilities/latest/`, `/capabilities/latest/AlgSpec-Capabilities.md`, `/capabilities/latest/capabilities.json` | HTTP 302 to the selected capability page, reference and registry. All latest redirects use `Cache-Control: no-store`. |
-| `/formats/1.3/` | Field and relationship reference for format 1.3 (1.2, 1.1 and 1.0 remain). |
+| `/formats/1.4/` | Field and relationship reference for format 1.4 (1.3, 1.2, 1.1 and 1.0 remain). |
 | `/capabilities/` | Current capability directory and links to released editions. |
-| `/capabilities/<version>/` | Edition reference with `capabilities.json` and `AlgSpec-Capabilities-<version>.md` downloads. Format 1.2 and 1.3 download URLs continue to serve edition 1.0.0. |
+| `/capabilities/<version>/` | Edition reference with `capabilities.json` and `AlgSpec-Capabilities-<version>.md` downloads. Format 1.2, 1.3 and 1.4 download URLs continue to serve edition 1.0.0. |
 | `/tasks/`, `/tasks/<task-id>/` | Problem task directory and task pages with capability filters; accepted task ID synonyms redirect to preferred pages. |
 | `/compare/<id-1>/<id-2>/` | Canonical current comparison for two to four method IDs rendered by the sealed Pages Worker. |
 | `/compare/?a=id@version&b=…` | Exact comparison selection retaining displayed versions and notices. |
