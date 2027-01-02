@@ -101,7 +101,7 @@ function buildReleaseNode(release, decisions, taxonomy) {
   const effectiveStatus = CatalogValidator.effectiveStatus(release, decisions);
   const notices = CatalogValidator.noticesFor(release, decisions);
   const validation =
-    release.identity.format === "1.3"
+    release.identity.format === "1.3" || release.identity.format === "1.4"
       ? {
           independent_ai_review:
             typeof release.raw?.spec?.independent_ai_review === "string"
@@ -211,10 +211,10 @@ function build(releases, decisions, specsCommit, options = {}) {
     websiteRepository: "algspec/website",
     specsCommit,
     websiteCommit,
-    validatorVersion: "1.1.0",
+    validatorVersion: "1.2.0",
     format: {
-      edition: "1.3",
-      url: "https://algspec.org/formats/1.3/",
+      edition: "1.4",
+      url: "https://algspec.org/formats/1.4/",
     },
     capabilityRegistryVersion: taxonomy?.capabilitiesVersion ?? null,
     termsVersion: taxonomy?.termsVersion ?? null,

@@ -1,4 +1,4 @@
-// Implements the AlgSpec 1.1–1.3 scalar rules, closed-record checks and reference tables over parsed TOML models.
+// Implements the AlgSpec 1.1–1.4 scalar rules, closed-record checks and reference tables over parsed TOML models.
 // Not responsible for section semantics, catalog policy, snapshots or file inventory.
 // Used by SpecFileValidator while validating one release file.
 const ID_PATTERN = /^[a-z][a-z0-9]*(-[a-z0-9]+)*$/;
@@ -90,6 +90,25 @@ export const metricUnits = {
 export const unitValues = [
   ...new Set(Object.values(metricUnits).flat()),
 ];
+
+export const randomnessResultCorrectness = [
+  "exact",
+  "approximate",
+  "one-sided-error",
+  "two-sided-error",
+];
+export const randomnessPhases = ["construction", "query", "update", "continuous"];
+export const randomnessRuntimeGuarantees = [
+  "worst-case",
+  "expected",
+  "high-probability",
+  "amortized",
+];
+export const randomnessSpaceGuarantees = ["fixed", "bounded", "expected", "high-probability"];
+export const randomnessFailureDetection = ["detectable", "undetectable", "impossible"];
+export const randomnessFailureRecovery = ["retry", "rebuild", "fallback", "accept-error"];
+export const randomnessReproducibility = ["deterministic-seed", "nondeterministic"];
+export const randomnessErrorConfigurability = ["fixed", "configurable", "adaptive"];
 
 export function isTomlTable(value) {
   return (

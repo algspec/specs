@@ -33,7 +33,7 @@ for (const version of editions) {
   });
 }
 
-for (const edition of ["1.2", "1.3"]) {
+for (const edition of ["1.2", "1.3", "1.4"]) {
   test(`format ${edition} — capability baseline — links the shared edition`, () => {
     assert.ok(editions.includes("1.0.0"));
     const standard = read(`../formats/${edition}/Algorithm-Specification-${edition}.md`);
